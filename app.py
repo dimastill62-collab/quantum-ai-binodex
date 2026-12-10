@@ -100,6 +100,7 @@ def live_stream():
                 stream=True,
                 timeout=(15, None)
             ) as upstream:
+                upstream.encoding = "utf-8"
                 if upstream.status_code == 402:
                     yield 'event: provider_error\ndata: {"error":"Live stream недоступен на текущем тарифе OTCharts (HTTP 402)."}\n\n'
                     return
