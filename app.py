@@ -208,72 +208,90 @@ def rsi(values, period=14):
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
     return 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
 
-def macd_histogram(values):
-    fast = ema(values, 12)
-    slow = ema(values, 26)
-    if fast is None or slow is None:
-        return 0.0
-    macd_line = fast - slow
-    # Compare current MACD with its recent values to estimate its signal line.
-    history = []
-    for i in range(26, len(values) + 1):
-        a, b = ema(values[:i], 12), ema(values[:i], 26)
-        if a is not None and b is not None:
-            history.append(a - b)
-    signal_line = ema(history, 9) if len(history) >= 9 else 0.0
-    return macd_line - signal_line
+def strategy_direction(closes, fast, slow, momentum_period):
+    e_fast = ema(closes, fast)
+    e_slow = ema(closes, slow)
+    trend = 1 if e_fast >= e_slow else -1
+    momentum = 1 if closes[-1] >= closes[-1 - momentum_period] else -1
+    rv = rsi(closes)
+    rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
+    score = 2 * trend + momentum + rsi_vote
+    return (1 if score >= 0 else -1), score, rv, e_fast, e_slow
+
+def optimize_strategy(bars):
+    closes = [float(x["close"]) for x in bars]
+    if len(closes) < 100:
+        raise ValueError(f"Для подбора стратегии нужно не менее 100 закрытых свечей; получено {len(closes)}.")
+    split = max(80, int(len(closes) * 0.70))
+    candidates = []
+    for fast in (5, 7, 9, 12):
+        for slow in (18, 21, 26, 34):
+            if fast >= slow:
+                continue
+            for momentum_period in (3, 5, 8):
+                wins = losses = 0
+                warmup = max(slow + 2, momentum_period + 15)
+                for i in range(warmup, split - 1):
+                    direction, _, _, _, _ = strategy_direction(closes[:i + 1], fast, slow, momentum_period)
+                    delta = closes[i + 1] - closes[i]
+                    if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                        wins += 1
+                    elif delta != 0:
+                        losses += 1
+                resolved = wins + losses
+                if resolved >= 20:
+                    candidates.append({
+                        "fast": fast, "slow": slow, "momentum": momentum_period,
+                        "train_wins": wins, "train_losses": losses,
+                        "train_accuracy": wins / resolved
+                    })
+    if not candidates:
+        raise ValueError("Недостаточно изменяющихся свечей для подбора стратегии.")
+    # Pick parameters using training data only; never use the test segment to tune.
+    best = max(candidates, key=lambda x: (x["train_accuracy"], x["train_wins"] + x["train_losses"]))
+    wins = losses = draws = 0
+    warmup = max(best["slow"] + 2, best["momentum"] + 15)
+    for i in range(max(split - 1, warmup), len(closes) - 1):
+        direction, _, _, _, _ = strategy_direction(
+            closes[:i + 1], best["fast"], best["slow"], best["momentum"]
+        )
+        delta = closes[i + 1] - closes[i]
+        if delta == 0:
+            draws += 1
+        elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+            wins += 1
+        else:
+            losses += 1
+    tested = wins + losses
+    best.update({
+        "test_wins": wins, "test_losses": losses, "test_draws": draws,
+        "test_trades": tested + draws,
+        "test_accuracy": round(wins / tested * 100, 2) if tested else None,
+        "train_accuracy": round(best["train_accuracy"] * 100, 2),
+        "test_start_index": split
+    })
+    return closes, best
 
 def analyze_direction(bars):
-    closes = [float(x["close"]) for x in bars]
-    if len(closes) < 60:
-        raise ValueError(f"Недостаточно закрытых свечей: {len(closes)} из 60.")
-    e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
-    e21_prev = ema(closes[:-5], 21)
-    rv = rsi(closes)
-    momentum = closes[-1] - closes[-6]
-    macd_h = macd_histogram(closes)
-    score = 0
-    votes = {}
-
-    votes["ema_short"] = 2 if e9 > e21 else -2
-    votes["ema_trend"] = 2 if e21 > e50 else -2
-    votes["ema_slope"] = 1 if e21_prev is not None and e21 > e21_prev else -1
-    votes["momentum"] = 1 if momentum > 0 else (-1 if momentum < 0 else 0)
-    votes["macd"] = 1 if macd_h > 0 else (-1 if macd_h < 0 else 0)
-
-    # RSI is a momentum filter, not a standalone overbought/oversold trigger.
-    if rv is not None:
-        votes["rsi"] = 1 if rv >= 53 else (-1 if rv <= 47 else 0)
-    else:
-        votes["rsi"] = 0
-
-    # Recent candle pressure: sum of the last three candle bodies.
-    body_pressure = sum(float(x["close"]) - float(x["open"]) for x in bars[-3:])
-    votes["candle_pressure"] = 1 if body_pressure > 0 else (-1 if body_pressure < 0 else 0)
-
-    score = sum(votes.values())
-    # Always choose the stronger side; ties are broken by the latest price impulse,
-    # then by the EMA trend. HOLD is never emitted as a market direction.
-    if score > 0:
-        direction = "BUY"
-    elif score < 0:
-        direction = "SELL"
-    elif momentum > 0:
-        direction = "BUY"
-    elif momentum < 0:
-        direction = "SELL"
-    else:
-        direction = "BUY" if e9 >= e21 else "SELL"
-
-    max_score = 9
-    strength = round(abs(score) / max_score * 100)
-    label = "Сильный" if strength >= 67 else ("Умеренный" if strength >= 34 else "Слабый")
+    closes, profile = optimize_strategy(bars)
+    direction, score, rv, e_fast, e_slow = strategy_direction(
+        closes, profile["fast"], profile["slow"], profile["momentum"]
+    )
     return {
-        "direction": direction, "score": score, "max_score": max_score,
-        "strength": strength, "strength_label": label, "votes": votes,
+        "direction": "BUY" if direction > 0 else "SELL",
+        "score": score, "max_score": 4,
+        "strength": round(abs(score) / 4 * 100),
+        "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
         "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
-        "ema9": round(e9, 8), "ema21": round(e21, 8), "ema50": round(e50, 8),
-        "macd_histogram": macd_h
+        "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
+        "ema_fast": round(e_fast, 8), "ema_slow": round(e_slow, 8),
+        "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
+                     "momentum_period": profile["momentum"]},
+        "train_accuracy": profile["train_accuracy"],
+        "test_accuracy": profile["test_accuracy"],
+        "test_trades": profile["test_trades"],
+        "test_wins": profile["test_wins"], "test_losses": profile["test_losses"],
+        "test_draws": profile["test_draws"]
     }
 
 @app.get("/api/signal")
@@ -287,14 +305,12 @@ def signal():
         bars = fetch_candles(symbol, tf, 300, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
-        # Only closed candles are used for signal calculation to avoid
-        # changing a signal while its source candle is still forming.
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
         analysis = analyze_direction(closed_bars)
         analysis.update({
             "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
             "source": "BinoDex direct API",
-            "note": "Направление выбрано по закрытым свечам BinoDex. Сила — оценка согласованности индикаторов, не вероятность выигрыша."
+            "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок."
         })
         return jsonify(analysis)
     except ValueError as exc:
@@ -316,31 +332,17 @@ def backtest():
         bars = fetch_candles(symbol, tf, 300, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
-        bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        if len(bars) < 100:
-            return jsonify({"error": f"Для теста нужно не менее 100 закрытых свечей; получено {len(bars)}."}), 422
-        wins = losses = draws = 0
-        # Chronological walk-forward test: every signal sees only candles
-        # that existed before the next candle being evaluated.
-        first = max(60, len(bars) - 180)
-        for i in range(first, len(bars) - 1):
-            try:
-                prediction = analyze_direction(bars[:i])["direction"]
-            except ValueError:
-                continue
-            delta = float(bars[i + 1]["close"]) - float(bars[i]["close"])
-            if delta == 0:
-                draws += 1
-            elif (prediction == "BUY" and delta > 0) or (prediction == "SELL" and delta < 0):
-                wins += 1
-            else:
-                losses += 1
-        resolved = wins + losses
+        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        _, profile = optimize_strategy(closed_bars)
         return jsonify({
-            "symbol": symbol, "timeframe": tf, "wins": wins, "losses": losses,
-            "draws": draws, "trades": resolved + draws,
-            "accuracy": round(wins / resolved * 100, 2) if resolved else None,
-            "method": "walk-forward, next-candle close direction, chronological",
+            "symbol": symbol, "timeframe": tf,
+            "wins": profile["test_wins"], "losses": profile["test_losses"],
+            "draws": profile["test_draws"], "trades": profile["test_trades"],
+            "accuracy": profile["test_accuracy"],
+            "train_accuracy": profile["train_accuracy"],
+            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
+                         "momentum_period": profile["momentum"]},
+            "method": "chronological 70/30 split; parameters selected on train only; next closed candle direction",
             "source": "BinoDex direct API"
         })
     except ValueError as exc:
