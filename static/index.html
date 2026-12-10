@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QUANTUM AI · BinoDex</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#080d16;--panel:#101a29;--line:#22334a;--muted:#91a4bd;--cyan:#50d5ff;--green:#32d69a;--red:#ff667c}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% 0,#10263b 0,transparent 42%),var(--bg);color:#eaf3ff;font:14px Inter,Segoe UI,Arial,sans-serif}
+header{height:68px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 4vw;background:#09111ddd;position:sticky;top:0;z-index:5}
+.brand{font-weight:900;letter-spacing:2px;font-size:18px}.brand span{color:var(--cyan)}.status{color:var(--muted);font-size:12px}.wrap{max-width:1440px;margin:auto;padding:28px 3vw}
+h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color:var(--cyan);font-style:normal}.sub{color:var(--muted);margin-bottom:24px}
+.grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(280px,.8fr);gap:16px}.panel{background:linear-gradient(145deg,#111e30,#0c1522);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 14px 40px #0003}
+.controls{display:grid;grid-template-columns:1fr 170px auto;gap:10px;margin-bottom:14px}select,button{background:#0b1523;border:1px solid #2a405a;color:#eaf3ff;padding:12px 13px;border-radius:10px;font-size:14px}button{background:linear-gradient(100deg,#087eaa,#1764bb);border:0;font-weight:800;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+#chart{height:430px;width:100%}.chart-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.muted{color:var(--muted)}.tag{font-size:11px;border:1px solid #29415b;border-radius:20px;padding:5px 9px;color:var(--muted)}
+.signal{text-align:center;padding:20px 10px}.direction{font-size:40px;font-weight:900;letter-spacing:2px;margin:12px}.BUY{color:var(--green)}.SELL{color:var(--red)}.HOLD{color:#f2c66d}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.metric{background:#0a1421;border:1px solid #1d3046;padding:13px;border-radius:10px}.metric small{display:block;color:var(--muted);margin-bottom:6px}.metric b{font-size:18px}
+.notice{padding:12px;border-radius:10px;background:#1a2535;color:#bacce0;line-height:1.5;margin-top:14px}.error{color:#ff9aa8}.bottom{margin-top:16px;color:#8195ad;font-size:12px;line-height:1.6}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}.controls button{grid-column:span 2}#chart{height:340px}}
+</style></head>
+<body>
+<header><div class="brand">QUANTUM <span>AI</span> / BINODEX</div><div class="status" id="conn">Проверка подключения…</div></header>
+<main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Анализ OTC-инструментов BinoDex по реальным котировкам источника данных.</div>
+<div class="grid"><section class="panel">
+<div class="chart-head"><b>График цены</b><span class="tag" id="source">BinoDex · OTC</span></div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="3s">3 секунды · live</option><option value="5s">5 секунд</option><option value="10s">10 секунд</option><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">АНАЛИЗИРОВАТЬ РЫНОК</button></div>
+<div id="chart"></div><div class="bottom" id="chartmsg">График появится после подключения API-ключа.</div>
+</section>
+<aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction HOLD" id="direction">HOLD</div><div class="muted" id="score">Ожидание анализа</div></div>
+<div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div></div>
+<div class="notice" id="message">Для начала добавьте OTCHARTS_API_KEY в Render → Environment. Ключ хранится только на сервере.</div></aside></div>
+<div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках BinoDex.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let chart,candleSeries;
+function initChart(){if(!window.LightweightCharts)return;chart=LightweightCharts.createChart($('chart'),{layout:{background:{color:'#0b1421'},textColor:'#9db0c7'},grid:{vertLines:{color:'#17283b'},horzLines:{color:'#17283b'}},rightPriceScale:{borderColor:'#25384f'},timeScale:{borderColor:'#25384f',timeVisible:true,secondsVisible:true}});candleSeries=chart.addCandlestickSeries({upColor:'#32d69a',downColor:'#ff667c',borderVisible:false,wickUpColor:'#32d69a',wickDownColor:'#ff667c'});new ResizeObserver(()=>chart.applyOptions({width:$('chart').clientWidth})).observe($('chart'))}
+async function get(url){const r=await fetch(url);const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка запроса');return j}
+async function boot(){try{const s=await get('/api/status');$('conn').textContent=s.venue_access?'● BinoDex подключён':'● '+(s.key_configured?'Нет доступа к BinoDex':'API-ключ не задан');$('message').textContent=s.message;const data=await get('/api/symbols');const sel=$('asset');sel.innerHTML='';(data.symbols||[]).forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.textContent=x.symbol;sel.appendChild(o)});if(sel.options.length){$('selected').textContent=sel.value;await loadData()}else{$('message').textContent='Список активов пуст.'}}catch(e){$('conn').textContent='● Источник не подключён';$('message').textContent=e.message;$('message').classList.add('error')}}
+async function loadData(){const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;$('load').disabled=true;$('message').textContent='Загружаю свечи и рассчитываю сигнал…';$('selected').textContent=symbol;try{const [c,s]=await Promise.all([get('/api/candles?symbol='+encodeURIComponent(symbol)+'&tf='+tf+'&limit=300'),get('/api/signal?symbol='+encodeURIComponent(symbol)+'&tf='+tf)]);const bars=(c.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));if(candleSeries&&bars.length)candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' реальных свечей · таймфрейм '+tf;$('direction').textContent=s.direction;$('direction').className='direction '+s.direction;$('score').textContent='Сила сигнала: '+s.score+'/'+s.max_score+' · свечей: '+s.bars_used;$('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;$('message').textContent=s.note;$('message').classList.remove('error')}catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.'}finally{$('load').disabled=false}}
+$('load').addEventListener('click',loadData);$('asset').addEventListener('change',()=>{$('selected').textContent=$('asset').value});$('tf').addEventListener('change',()=>{if($('tf').value==='3s'){$('message').textContent='3s появится после подключения live stream: этот интервал нельзя достоверно восстановить из минутных свечей.'}});
+initChart();boot();
+</script></body></html>
