@@ -208,6 +208,74 @@ def rsi(values, period=14):
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
     return 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
 
+def macd_histogram(values):
+    fast = ema(values, 12)
+    slow = ema(values, 26)
+    if fast is None or slow is None:
+        return 0.0
+    macd_line = fast - slow
+    # Compare current MACD with its recent values to estimate its signal line.
+    history = []
+    for i in range(26, len(values) + 1):
+        a, b = ema(values[:i], 12), ema(values[:i], 26)
+        if a is not None and b is not None:
+            history.append(a - b)
+    signal_line = ema(history, 9) if len(history) >= 9 else 0.0
+    return macd_line - signal_line
+
+def analyze_direction(bars):
+    closes = [float(x["close"]) for x in bars]
+    if len(closes) < 60:
+        raise ValueError(f"Недостаточно закрытых свечей: {len(closes)} из 60.")
+    e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
+    e21_prev = ema(closes[:-5], 21)
+    rv = rsi(closes)
+    momentum = closes[-1] - closes[-6]
+    macd_h = macd_histogram(closes)
+    score = 0
+    votes = {}
+
+    votes["ema_short"] = 2 if e9 > e21 else -2
+    votes["ema_trend"] = 2 if e21 > e50 else -2
+    votes["ema_slope"] = 1 if e21_prev is not None and e21 > e21_prev else -1
+    votes["momentum"] = 1 if momentum > 0 else (-1 if momentum < 0 else 0)
+    votes["macd"] = 1 if macd_h > 0 else (-1 if macd_h < 0 else 0)
+
+    # RSI is a momentum filter, not a standalone overbought/oversold trigger.
+    if rv is not None:
+        votes["rsi"] = 1 if rv >= 53 else (-1 if rv <= 47 else 0)
+    else:
+        votes["rsi"] = 0
+
+    # Recent candle pressure: sum of the last three candle bodies.
+    body_pressure = sum(float(x["close"]) - float(x["open"]) for x in bars[-3:])
+    votes["candle_pressure"] = 1 if body_pressure > 0 else (-1 if body_pressure < 0 else 0)
+
+    score = sum(votes.values())
+    # Always choose the stronger side; ties are broken by the latest price impulse,
+    # then by the EMA trend. HOLD is never emitted as a market direction.
+    if score > 0:
+        direction = "BUY"
+    elif score < 0:
+        direction = "SELL"
+    elif momentum > 0:
+        direction = "BUY"
+    elif momentum < 0:
+        direction = "SELL"
+    else:
+        direction = "BUY" if e9 >= e21 else "SELL"
+
+    max_score = 9
+    strength = round(abs(score) / max_score * 100)
+    label = "Сильный" if strength >= 67 else ("Умеренный" if strength >= 34 else "Слабый")
+    return {
+        "direction": direction, "score": score, "max_score": max_score,
+        "strength": strength, "strength_label": label, "votes": votes,
+        "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
+        "ema9": round(e9, 8), "ema21": round(e21, 8), "ema50": round(e50, 8),
+        "macd_histogram": macd_h
+    }
+
 @app.get("/api/signal")
 def signal():
     symbol = request.args.get("symbol", "").strip()
@@ -216,26 +284,67 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 250, category)
-        closes = [bar["close"] for bar in bars]
-        if len(closes) < 60:
-            return jsonify({"error": f"Недостаточно реальных свечей для анализа: {len(closes)} из 60."}), 422
-        e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
-        rv = rsi(closes)
-        momentum = closes[-1] - closes[-6]
-        score = (1 if e9 > e21 else -1) + (1 if e21 > e50 else -1) + (1 if momentum > 0 else -1)
-        score += 1 if rv is not None and 50 < rv < 70 else (-1 if rv is not None and 30 < rv < 50 else 0)
-        direction = "BUY" if score >= 3 else ("SELL" if score <= -3 else "HOLD")
+        bars = fetch_candles(symbol, tf, 300, category)
+        seconds = TIMEFRAMES[tf]
+        now = int(time.time())
+        # Only closed candles are used for signal calculation to avoid
+        # changing a signal while its source candle is still forming.
+        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        analysis = analyze_direction(closed_bars)
+        analysis.update({
+            "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
+            "source": "BinoDex direct API",
+            "note": "Направление выбрано по закрытым свечам BinoDex. Сила — оценка согласованности индикаторов, не вероятность выигрыша."
+        })
+        return jsonify(analysis)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 422
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else "unknown"
+        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 502
+
+@app.get("/api/backtest")
+def backtest():
+    symbol = request.args.get("symbol", "").strip()
+    tf = request.args.get("tf", "1m")
+    category = request.args.get("category", "").strip() or None
+    if not symbol:
+        return jsonify({"error": "Выберите инструмент."}), 400
+    try:
+        bars = fetch_candles(symbol, tf, 300, category)
+        seconds = TIMEFRAMES[tf]
+        now = int(time.time())
+        bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        if len(bars) < 100:
+            return jsonify({"error": f"Для теста нужно не менее 100 закрытых свечей; получено {len(bars)}."}), 422
+        wins = losses = draws = 0
+        # Chronological walk-forward test: every signal sees only candles
+        # that existed before the next candle being evaluated.
+        first = max(60, len(bars) - 180)
+        for i in range(first, len(bars) - 1):
+            try:
+                prediction = analyze_direction(bars[:i])["direction"]
+            except ValueError:
+                continue
+            delta = float(bars[i + 1]["close"]) - float(bars[i]["close"])
+            if delta == 0:
+                draws += 1
+            elif (prediction == "BUY" and delta > 0) or (prediction == "SELL" and delta < 0):
+                wins += 1
+            else:
+                losses += 1
+        resolved = wins + losses
         return jsonify({
-            "symbol": symbol, "timeframe": tf, "direction": direction,
-            "score": score, "max_score": 4, "price": closes[-1],
-            "rsi": round(rv, 2) if rv is not None else None,
-            "ema9": round(e9, 8), "ema21": round(e21, 8), "ema50": round(e50, 8),
-            "bars_used": len(closes), "source": "BinoDex direct API",
-            "note": "Сигнал рассчитан по фактическим свечам BinoDex. Направление не гарантирует исход сделки."
+            "symbol": symbol, "timeframe": tf, "wins": wins, "losses": losses,
+            "draws": draws, "trades": resolved + draws,
+            "accuracy": round(wins / resolved * 100, 2) if resolved else None,
+            "method": "walk-forward, next-candle close direction, chronological",
+            "source": "BinoDex direct API"
         })
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
         return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
