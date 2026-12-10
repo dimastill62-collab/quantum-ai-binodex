@@ -60,7 +60,7 @@ async function loadData(){
   const bars=(c.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
   if(!bars.length)throw Error('Для этого инструмента и таймфрейма свечи не получены.');
   candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей BinoDex · таймфрейм '+tf;
-  $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;$('score').textContent=s.strength_label+' · сила '+s.strength+'% (оценка индикаторов) · свечей: '+s.bars_used;
+  $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;$('score').textContent='Исторический тест: '+(s.test_accuracy===null?'—':s.test_accuracy+'%')+' · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;
   $('message').textContent=s.note;$('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA';
  }catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.';$('direction').textContent='НЕТ ДАННЫХ';$('direction').className='direction NEUTRAL';$('score').textContent='Сигнал не рассчитан'}
@@ -73,7 +73,7 @@ async function runBacktest(){
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category);
   const r=await get(url);
-  $('backtestResult').textContent='Walk-forward тест · '+r.symbol+' '+r.timeframe+': '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' без изменения. Проходимость: '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+'. Это тест на доступной истории, не гарантия будущего результата.';
+  $('backtestResult').textContent='Walk-forward тест · '+r.symbol+' '+r.timeframe+': '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' без изменения. Тестовая проходимость: '+(r.accuracy===null?'—':r.accuracy+'%')+' · обучающая: '+r.train_accuracy+'% · сделок: '+r.trades+' · параметры EMA '+r.strategy.ema_fast+'/'+r.strategy.ema_slow+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
