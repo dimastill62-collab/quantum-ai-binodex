@@ -1,7 +1,6 @@
 import os
-import math
 import requests
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory, Response, stream_with_context
 
 app = Flask(__name__, static_folder="static")
 BASE = "https://otcharts.com"
@@ -21,7 +20,7 @@ def api_headers():
 def provider_get(path, params=None, timeout=20):
     response = requests.get(BASE + path, headers=api_headers(), params=params, timeout=timeout)
     if response.status_code == 402:
-        raise RuntimeError("OTCharts вернул 402 Payment Required: текущий тариф/доступ ключа не открывает этот запрос.")
+        raise RuntimeError("OTCharts вернул 402 Payment Required: тариф или доступ ключа не открывает этот запрос.")
     if response.status_code in (401, 403):
         raise RuntimeError("OTCharts отклонил ключ или доступ к BinoDex. Проверьте ключ и выбранную площадку.")
     response.raise_for_status()
@@ -61,8 +60,7 @@ def usage():
 @app.get("/api/symbols")
 def symbols():
     try:
-        data = provider_get("/v1/symbols", {"venue": VENUE})
-        return jsonify(data)
+        return jsonify(provider_get("/v1/symbols", {"venue": VENUE}))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
 
@@ -76,12 +74,53 @@ def candles():
     if tf not in TIMEFRAMES:
         return jsonify({"error": "Неподдерживаемый таймфрейм."}), 400
     if tf == "3s":
-        return jsonify({"error": "Исторические свечи 3s не предоставляются REST-источником. Для 3s нужен доступный live stream; свечи можно собирать только из реальных тиков."}), 422
+        return jsonify({"error": "3-секундные свечи строятся из live ticks, а не из исторических REST-свечей. Нажмите анализ при выбранном интервале 3s."}), 422
     try:
         data = provider_get("/v1/candles", {"venue": VENUE, "symbol": symbol, "tf": TIMEFRAMES[tf], "limit": limit})
         return jsonify(data)
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
+
+@app.get("/api/stream")
+def live_stream():
+    symbol = request.args.get("symbol", "").strip()
+    if not symbol:
+        return jsonify({"error": "Выберите инструмент BinoDex."}), 400
+    try:
+        headers = api_headers()
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 503
+
+    def generate():
+        try:
+            with requests.get(
+                BASE + "/v1/stream",
+                headers=headers,
+                params={"venue": VENUE, "symbol": symbol},
+                stream=True,
+                timeout=(15, None)
+            ) as upstream:
+                if upstream.status_code == 402:
+                    yield 'event: provider_error\\ndata: {"error":"Live stream недоступен на текущем тарифе OTCharts (HTTP 402)."}\\n\\n'
+                    return
+                if upstream.status_code in (401, 403):
+                    yield 'event: provider_error\\ndata: {"error":"Ключ отклонён или BinoDex не открыт для этого тарифа."}\\n\\n'
+                    return
+                if upstream.status_code >= 400:
+                    yield 'event: provider_error\\ndata: {"error":"Ошибка источника котировок: HTTP ' + str(upstream.status_code) + '."}\\n\\n'
+                    return
+                for line in upstream.iter_lines(decode_unicode=True):
+                    if line is not None:
+                        yield line + "\\n"
+        except Exception as exc:
+            message = str(exc).replace('"', "'")
+            yield 'event: provider_error\\ndata: {"error":"' + message + '"}\\n\\n'
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 def ema(values, period):
     if len(values) < period:
@@ -105,9 +144,7 @@ def rsi(values, period=14):
     for i in range(period, len(gains)):
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-    if avg_loss == 0:
-        return 100.0
-    return 100 - 100 / (1 + avg_gain / avg_loss)
+    return 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
 
 @app.get("/api/signal")
 def signal():
@@ -116,7 +153,7 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     if tf not in TIMEFRAMES or tf == "3s":
-        return jsonify({"error": "Для анализа выберите таймфрейм от 5 секунд. 3s требует live ticks."}), 422
+        return jsonify({"error": "Для анализа выберите таймфрейм от 5 секунд. Интервал 3s рассчитывается по live ticks."}), 422
     try:
         raw = provider_get("/v1/candles", {"venue": VENUE, "symbol": symbol, "tf": TIMEFRAMES[tf], "limit": 250})
         bars = raw.get("candles", [])
@@ -126,10 +163,7 @@ def signal():
         e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
         rv = rsi(closes)
         momentum = closes[-1] - closes[-6]
-        score = 0
-        score += 1 if e9 > e21 else -1
-        score += 1 if e21 > e50 else -1
-        score += 1 if momentum > 0 else -1
+        score = (1 if e9 > e21 else -1) + (1 if e21 > e50 else -1) + (1 if momentum > 0 else -1)
         score += 1 if rv is not None and 50 < rv < 70 else (-1 if rv is not None and 30 < rv < 50 else 0)
         direction = "BUY" if score >= 3 else ("SELL" if score <= -3 else "HOLD")
         return jsonify({
