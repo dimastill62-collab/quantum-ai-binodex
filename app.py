@@ -101,20 +101,20 @@ def live_stream():
                 timeout=(15, None)
             ) as upstream:
                 if upstream.status_code == 402:
-                    yield 'event: provider_error\\ndata: {"error":"Live stream недоступен на текущем тарифе OTCharts (HTTP 402)."}\\n\\n'
+                    yield 'event: provider_error\ndata: {"error":"Live stream недоступен на текущем тарифе OTCharts (HTTP 402)."}\n\n'
                     return
                 if upstream.status_code in (401, 403):
-                    yield 'event: provider_error\\ndata: {"error":"Ключ отклонён или BinoDex не открыт для этого тарифа."}\\n\\n'
+                    yield 'event: provider_error\ndata: {"error":"Ключ отклонён или BinoDex не открыт для этого тарифа."}\n\n'
                     return
                 if upstream.status_code >= 400:
-                    yield 'event: provider_error\\ndata: {"error":"Ошибка источника котировок: HTTP ' + str(upstream.status_code) + '."}\\n\\n'
+                    yield 'event: provider_error\ndata: {"error":"Ошибка источника котировок: HTTP ' + str(upstream.status_code) + '."}\n\n'
                     return
                 for line in upstream.iter_lines(decode_unicode=True):
                     if line is not None:
-                        yield line + "\\n"
+                        yield line + "\n"
         except Exception as exc:
             message = str(exc).replace('"', "'")
-            yield 'event: provider_error\\ndata: {"error":"' + message + '"}\\n\\n'
+            yield 'event: provider_error\ndata: {"error":"' + message + '"}\n\n'
 
     return Response(
         stream_with_context(generate()),
