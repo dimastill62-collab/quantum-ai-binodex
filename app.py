@@ -1,30 +1,108 @@
 import os
+import time
 import requests
-from flask import Flask, jsonify, request, send_from_directory, Response, stream_with_context
+from flask import Flask, jsonify, request, send_from_directory
 
 app = Flask(__name__, static_folder="static")
-BASE = "https://otcharts.com"
-VENUE = "binodex"
+BINODEX_API = "https://api.binodex.app"
 TIMEFRAMES = {
     "3s": 3, "5s": 5, "10s": 10, "15s": 15, "30s": 30,
     "1m": 60, "2m": 120, "5m": 300, "10m": 600,
     "15m": 900, "30m": 1800, "1h": 3600
 }
+SESSION = requests.Session()
+SESSION.headers.update({
+    "Accept": "application/json",
+    "User-Agent": "QUANTUM-AI-BinoDex/1.0"
+})
 
-def api_headers():
-    key = os.getenv("OTCHARTS_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("Не задан OTCHARTS_API_KEY. Добавьте ключ OTCharts в переменные окружения Render.")
-    return {"Authorization": f"Bearer {key}", "Accept": "application/json"}
-
-def provider_get(path, params=None, timeout=20):
-    response = requests.get(BASE + path, headers=api_headers(), params=params, timeout=timeout)
-    if response.status_code == 402:
-        raise RuntimeError("OTCharts вернул 402 Payment Required: тариф или доступ ключа не открывает этот запрос.")
-    if response.status_code in (401, 403):
-        raise RuntimeError("OTCharts отклонил ключ или доступ к BinoDex. Проверьте ключ и выбранную площадку.")
+def binodex_get(path, params=None, timeout=20):
+    response = SESSION.get(BINODEX_API + path, params=params, timeout=timeout)
     response.raise_for_status()
-    return response.json()
+    payload = response.json()
+    if isinstance(payload, dict) and payload.get("code", 200) not in (0, 200):
+        raise RuntimeError(payload.get("message") or "BinoDex API вернул ошибку.")
+    return payload
+
+def get_pairs():
+    payload = binodex_get("/v1/pairs")
+    if isinstance(payload, dict):
+        pairs = payload.get("data", [])
+    else:
+        pairs = payload
+    if not isinstance(pairs, list):
+        raise RuntimeError("Неизвестный формат ответа BinoDex /v1/pairs.")
+    return pairs
+
+def compact_rows(payload):
+    rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        raise RuntimeError("BinoDex вернул неизвестный формат свечей.")
+    result = []
+    for row in rows:
+        try:
+            if isinstance(row, (list, tuple)) and len(row) >= 5:
+                stamp, opn, high, low, close = row[:5]
+            elif isinstance(row, dict):
+                stamp = row.get("time", row.get("timestamp"))
+                opn, high, low, close = row["open"], row["high"], row["low"], row["close"]
+            else:
+                continue
+            stamp = float(stamp)
+            # BinoDex compact candles use Unix milliseconds.
+            seconds = int(stamp / 1000) if stamp > 100000000000 else int(stamp)
+            result.append({
+                "time": seconds, "open": float(opn), "high": float(high),
+                "low": float(low), "close": float(close)
+            })
+        except (KeyError, TypeError, ValueError):
+            continue
+    result.sort(key=lambda candle: candle["time"])
+    deduped = {}
+    for candle in result:
+        deduped[candle["time"]] = candle
+    return list(deduped.values())
+
+def fetch_candles(symbol, timeframe, limit=300, category=None):
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("Неподдерживаемый таймфрейм.")
+    seconds = TIMEFRAMES[timeframe]
+    # The broker API has been observed to expose 1-second and 5-second
+    # compact candles. Build 3s bars from real 1s candles, never from ticks
+    # or prices from another exchange.
+    source_interval = "1s" if timeframe == "3s" else timeframe
+    source_seconds = 1 if timeframe == "3s" else seconds
+    source_limit = min(1000, limit * 3 if timeframe == "3s" else limit)
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - source_seconds * source_limit * 1000
+    params = {
+        "symbol": symbol,
+        "interval": source_interval,
+        "startTime": start_ms,
+        "endTime": end_ms,
+        "limit": source_limit,
+        "format": "compact"
+    }
+    if category:
+        params["category"] = category
+    payload = binodex_get("/v1/klines", params=params, timeout=25)
+    candles = compact_rows(payload)
+    if timeframe == "3s":
+        grouped = {}
+        for candle in candles:
+            bucket = candle["time"] - candle["time"] % 3
+            if bucket not in grouped:
+                grouped[bucket] = {
+                    "time": bucket, "open": candle["open"], "high": candle["high"],
+                    "low": candle["low"], "close": candle["close"]
+                }
+            else:
+                bar = grouped[bucket]
+                bar["high"] = max(bar["high"], candle["high"])
+                bar["low"] = min(bar["low"], candle["low"])
+                bar["close"] = candle["close"]
+        candles = [grouped[key] for key in sorted(grouped)]
+    return candles[-limit:]
 
 @app.get("/")
 def index():
@@ -32,35 +110,53 @@ def index():
 
 @app.get("/health")
 def health():
-    return jsonify({"ok": True, "service": "QUANTUM AI BinoDex"})
+    return jsonify({"ok": True, "service": "QUANTUM AI BinoDex", "provider": "BinoDex direct API"})
 
 @app.get("/api/status")
 def status():
-    configured = bool(os.getenv("OTCHARTS_API_KEY", "").strip())
-    result = {"service": "QUANTUM AI BinoDex", "venue": VENUE, "provider": "OTCharts", "key_configured": configured, "official_broker_api": False}
-    if not configured:
-        result["message"] = "Добавьте OTCHARTS_API_KEY в Render → Environment."
-        return jsonify(result)
+    result = {
+        "service": "QUANTUM AI BinoDex",
+        "provider": "BinoDex direct API",
+        "key_required": False
+    }
     try:
-        data = provider_get("/v1/venues")
-        venue = next((v for v in data.get("venues", []) if v.get("id") == VENUE), None)
-        result["venue_access"] = bool(venue and venue.get("open"))
-        result["message"] = "Подключение к BinoDex через OTCharts доступно." if result["venue_access"] else "Ключ действителен, но тариф не открывает BinoDex."
+        pairs = get_pairs()
+        binary = [p for p in pairs if p.get("isAvailableBinary") and p.get("isOpen", True)]
+        result.update({
+            "connected": True,
+            "venue_access": True,
+            "total_pairs": len(pairs),
+            "binary_pairs": len(binary),
+            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(binary)}."
+        })
     except Exception as exc:
-        result["message"] = str(exc)
+        result.update({"connected": False, "venue_access": False, "message": str(exc)})
     return jsonify(result)
-
-@app.get("/api/usage")
-def usage():
-    try:
-        return jsonify(provider_get("/v1/usage"))
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 503
 
 @app.get("/api/symbols")
 def symbols():
     try:
-        return jsonify(provider_get("/v1/symbols", {"venue": VENUE}))
+        pairs = get_pairs()
+        # Show instruments explicitly marked available for binary trading.
+        available = [
+            p for p in pairs
+            if p.get("isAvailableBinary") and p.get("isOpen", True) and p.get("symbol")
+        ]
+        available.sort(key=lambda p: (
+            -int(p.get("popularity") or 0),
+            -int(p.get("payout") or 0),
+            str(p.get("symbol", ""))
+        ))
+        return jsonify({"symbols": [{
+            "symbol": p["symbol"],
+            "name": p.get("fullName") or p.get("name") or p["symbol"],
+            "label": p.get("label") or p.get("name") or p["symbol"],
+            "category": p.get("category") or "",
+            "isOTC": bool(p.get("isOTC")),
+            "payout": p.get("payout"),
+            "lastPrice": p.get("lastPrice"),
+            "digits": p.get("digits")
+        } for p in available], "count": len(available), "source": "BinoDex direct API"})
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
 
@@ -68,60 +164,25 @@ def symbols():
 def candles():
     symbol = request.args.get("symbol", "").strip()
     tf = request.args.get("tf", "1m")
-    limit = min(max(int(request.args.get("limit", 300)), 30), 1500)
-    if not symbol:
-        return jsonify({"error": "Выберите инструмент BinoDex."}), 400
-    if tf not in TIMEFRAMES:
-        return jsonify({"error": "Неподдерживаемый таймфрейм."}), 400
-    if tf == "3s":
-        return jsonify({"error": "3-секундные свечи строятся из live ticks, а не из исторических REST-свечей. Нажмите анализ при выбранном интервале 3s."}), 422
+    category = request.args.get("category", "").strip() or None
     try:
-        data = provider_get("/v1/candles", {"venue": VENUE, "symbol": symbol, "tf": TIMEFRAMES[tf], "limit": limit})
-        return jsonify(data)
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 503
-
-@app.get("/api/stream")
-def live_stream():
-    symbol = request.args.get("symbol", "").strip()
+        limit = min(max(int(request.args.get("limit", 300)), 30), 1000)
+    except ValueError:
+        return jsonify({"error": "Некорректный limit."}), 400
     if not symbol:
         return jsonify({"error": "Выберите инструмент BinoDex."}), 400
     try:
-        headers = api_headers()
+        bars = fetch_candles(symbol, tf, limit, category)
+        if not bars:
+            return jsonify({"error": "BinoDex не вернул свечи для этого инструмента и таймфрейма."}), 502
+        return jsonify({"candles": bars, "symbol": symbol, "timeframe": tf, "count": len(bars), "source": "BinoDex direct API"})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else "unknown"
+        return jsonify({"error": f"BinoDex klines HTTP {code}. Проверьте доступность интервала для этого инструмента."}), 502
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 503
-
-    def generate():
-        try:
-            with requests.get(
-                BASE + "/v1/stream",
-                headers=headers,
-                params={"venue": VENUE, "symbol": symbol},
-                stream=True,
-                timeout=(15, None)
-            ) as upstream:
-                upstream.encoding = "utf-8"
-                if upstream.status_code == 402:
-                    yield 'event: provider_error\ndata: {"error":"Live stream недоступен на текущем тарифе OTCharts (HTTP 402)."}\n\n'
-                    return
-                if upstream.status_code in (401, 403):
-                    yield 'event: provider_error\ndata: {"error":"Ключ отклонён или BinoDex не открыт для этого тарифа."}\n\n'
-                    return
-                if upstream.status_code >= 400:
-                    yield 'event: provider_error\ndata: {"error":"Ошибка источника котировок: HTTP ' + str(upstream.status_code) + '."}\n\n'
-                    return
-                for line in upstream.iter_lines(decode_unicode=True):
-                    if line is not None:
-                        yield line + "\n"
-        except Exception as exc:
-            message = str(exc).replace('"', "'")
-            yield 'event: provider_error\ndata: {"error":"' + message + '"}\n\n'
-
-    return Response(
-        stream_with_context(generate()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-    )
+        return jsonify({"error": str(exc)}), 502
 
 def ema(values, period):
     if len(values) < period:
@@ -137,7 +198,7 @@ def rsi(values, period=14):
         return None
     gains, losses = [], []
     for i in range(1, len(values)):
-        change = values[i] - values[i-1]
+        change = values[i] - values[i - 1]
         gains.append(max(change, 0))
         losses.append(max(-change, 0))
     avg_gain = sum(gains[:period]) / period
@@ -151,14 +212,12 @@ def rsi(values, period=14):
 def signal():
     symbol = request.args.get("symbol", "").strip()
     tf = request.args.get("tf", "1m")
+    category = request.args.get("category", "").strip() or None
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
-    if tf not in TIMEFRAMES or tf == "3s":
-        return jsonify({"error": "Для анализа выберите таймфрейм от 5 секунд. Интервал 3s рассчитывается по live ticks."}), 422
     try:
-        raw = provider_get("/v1/candles", {"venue": VENUE, "symbol": symbol, "tf": TIMEFRAMES[tf], "limit": 250})
-        bars = raw.get("candles", [])
-        closes = [float(x["close"]) for x in bars if "close" in x]
+        bars = fetch_candles(symbol, tf, 250, category)
+        closes = [bar["close"] for bar in bars]
         if len(closes) < 60:
             return jsonify({"error": f"Недостаточно реальных свечей для анализа: {len(closes)} из 60."}), 422
         e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
@@ -172,11 +231,16 @@ def signal():
             "score": score, "max_score": 4, "price": closes[-1],
             "rsi": round(rv, 2) if rv is not None else None,
             "ema9": round(e9, 8), "ema21": round(e21, 8), "ema50": round(e50, 8),
-            "bars_used": len(closes), "source": "BinoDex via OTCharts",
-            "note": "Сигнал рассчитан по фактическим свечам; результат не гарантирует исход сделки."
+            "bars_used": len(closes), "source": "BinoDex direct API",
+            "note": "Сигнал рассчитан по фактическим свечам BinoDex. Направление не гарантирует исход сделки."
         })
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else "unknown"
+        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 503
+        return jsonify({"error": str(exc)}), 502
 
 @app.errorhandler(404)
 def not_found(_):
