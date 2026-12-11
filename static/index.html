@@ -93,7 +93,7 @@ async function runBacktest(){
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category);
   const r=await get(url);
-  $('backtestResult').textContent='Walk-forward · '+r.symbol+' '+r.timeframe+' · свечей: '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок (нижняя граница 95%: '+r.validation_confidence_floor+'%). Независимый тест: '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' ничьих · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · порог: ≥'+r.required_accuracy+'% и ≥20 сделок · '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
+  $('backtestResult').textContent='Walk-forward · '+r.symbol+' '+r.timeframe+' · свечей: '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок (нижняя граница 95%: '+r.validation_confidence_floor+'%). Независимый тест: '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' ничьих · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · BUY: '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL: '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+') · порог: ≥'+r.required_accuracy+'% и ≥20 сделок · '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
@@ -122,7 +122,7 @@ async function runMassBacktest(){
   const topQualified=qualified.slice(0,10);
   const rows=topQualified.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.trades+' сделок · ДОПУЩЕН</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
   const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,5);
-  const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+(r.trades??0)+' сделок · НЕ ДОПУЩЕН</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
+  const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+(r.trades??0)+' сделок · BUY '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+')</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
   const summary=qualified.length?'Показаны только инструменты, прошедшие порог 90%.':'Пока нет инструментов, подтвердивших 90% минимум на 20 тестовых сделках. Эти активы не допускаются к сигналам.';
   $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>';
  }finally{button.disabled=false}
