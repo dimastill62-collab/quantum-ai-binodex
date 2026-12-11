@@ -495,7 +495,7 @@ def optimize_strategy(bars, expiry_bars=1):
         if abs(score) < best["min_score"] or score == 0:
             continue
         direction = 1 if score > 0 else -1
-        delta = closes[i + 1] - closes[i]
+        delta = closes[i + expiry_bars] - closes[i]
         if delta == 0:
             if direction == best["selected_direction"]:
                 draws += 1
