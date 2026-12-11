@@ -344,6 +344,53 @@ def rsi_series(values, period=14):
     return result
 
 
+def adx_series(bars, period=14):
+    """Wilder ADX aligned to candle indices; uses OHLC only from closed bars."""
+    size = len(bars)
+    result = [None] * size
+    if size <= period * 2:
+        return result
+    tr = [0.0] * size
+    plus_dm = [0.0] * size
+    minus_dm = [0.0] * size
+    for i in range(1, size):
+        high, low = float(bars[i]["high"]), float(bars[i]["low"])
+        prev_high, prev_low = float(bars[i - 1]["high"]), float(bars[i - 1]["low"])
+        prev_close = float(bars[i - 1]["close"])
+        tr[i] = max(high - low, abs(high - prev_close), abs(low - prev_close))
+        up_move, down_move = high - prev_high, prev_low - low
+        plus_dm[i] = up_move if up_move > down_move and up_move > 0 else 0.0
+        minus_dm[i] = down_move if down_move > up_move and down_move > 0 else 0.0
+
+    smooth_tr = sum(tr[1:period + 1])
+    smooth_plus = sum(plus_dm[1:period + 1])
+    smooth_minus = sum(minus_dm[1:period + 1])
+    dx_values = [None] * size
+    for i in range(period, size):
+        if i > period:
+            smooth_tr = smooth_tr - smooth_tr / period + tr[i]
+            smooth_plus = smooth_plus - smooth_plus / period + plus_dm[i]
+            smooth_minus = smooth_minus - smooth_minus / period + minus_dm[i]
+        if smooth_tr <= 0:
+            continue
+        plus_di = 100.0 * smooth_plus / smooth_tr
+        minus_di = 100.0 * smooth_minus / smooth_tr
+        denominator = plus_di + minus_di
+        dx_values[i] = 0.0 if denominator <= 0 else 100.0 * abs(plus_di - minus_di) / denominator
+
+    first_adx_index = period * 2 - 1
+    initial = [x for x in dx_values[period:first_adx_index + 1] if x is not None]
+    if len(initial) < period:
+        return result
+    current = sum(initial) / len(initial)
+    result[first_adx_index] = current
+    for i in range(first_adx_index + 1, size):
+        if dx_values[i] is not None:
+            current = (current * (period - 1) + dx_values[i]) / period
+            result[i] = current
+    return result
+
+
 def optimize_strategy(bars):
     closes = [float(x["close"]) for x in bars]
     if len(closes) < 120:
@@ -370,6 +417,8 @@ def optimize_strategy(bars):
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
+    adxs = adx_series(bars, 14)
+    adx_thresholds = (0, 16, 22)
     candidates = []
 
     for fast in fast_periods:
@@ -379,42 +428,43 @@ def optimize_strategy(bars):
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
                 for trend_weight, rsi_threshold, rsi_weight in score_variants:
-                    for min_score in score_thresholds:
-                        wins = losses = 0
-                        warmup = max(slow + 2, momentum_period + 15)
-                        for i in range(max(warmup, validation_start), test_start - 1):
-                            rv = rsis[i]
-                            trend = 1 if fast_values[i] >= slow_values[i] else -1
-                            momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
-                            score = strategy_score(
-                                trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
-                            )
-                            if abs(score) < min_score or score == 0:
-                                continue
-                            direction = 1 if score > 0 else -1
-                            delta = closes[i + 1] - closes[i]
-                            if delta > 0 and direction > 0 or delta < 0 and direction < 0:
-                                wins += 1
-                            elif delta != 0:
-                                losses += 1
-                        resolved = wins + losses
-                        # Avoid selecting profiles that look exceptional on a tiny sample.
-                        if resolved >= 30:
-                            p = wins / resolved
-                            z = 1.96
-                            denom = 1 + z * z / resolved
-                            center = p + z * z / (2 * resolved)
-                            margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
-                            lower_bound = (center - margin) / denom
-                            candidates.append({
-                                "fast": fast, "slow": slow, "momentum": momentum_period,
-                                "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
-                                "rsi_weight": rsi_weight, "min_score": min_score,
-                                "validation_wins": wins, "validation_losses": losses,
-                                "validation_trades": resolved,
-                                "validation_accuracy": p,
-                                "validation_lower_bound": lower_bound
-                            })
+                    for min_adx in adx_thresholds:
+                      for min_score in score_thresholds:
+                          wins = losses = 0
+                          warmup = max(slow + 2, momentum_period + 15)
+                          for i in range(max(warmup, validation_start), test_start - 1):
+                              rv = rsis[i]
+                              trend = 1 if fast_values[i] >= slow_values[i] else -1
+                              momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                              score = strategy_score(
+                                  trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
+                              )
+                              if abs(score) < min_score or score == 0:
+                                  continue
+                              direction = 1 if score > 0 else -1
+                              delta = closes[i + 1] - closes[i]
+                              if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                                  wins += 1
+                              elif delta != 0:
+                                  losses += 1
+                          resolved = wins + losses
+                          # Avoid selecting profiles that look exceptional on a tiny sample.
+                          if resolved >= 30:
+                              p = wins / resolved
+                              z = 1.96
+                              denom = 1 + z * z / resolved
+                              center = p + z * z / (2 * resolved)
+                              margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
+                              lower_bound = (center - margin) / denom
+                              candidates.append({
+                                  "fast": fast, "slow": slow, "momentum": momentum_period,
+                                  "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
+                                  "rsi_weight": rsi_weight, "min_score": min_score,
+                                  "validation_wins": wins, "validation_losses": losses,
+                                  "validation_trades": resolved,
+                                  "validation_accuracy": p,
+                                  "validation_lower_bound": lower_bound
+                              })
 
     if not candidates:
         raise ValueError("Недостаточно 30 сделок на валидационном отрезке для надёжного выбора стратегии.")
@@ -435,6 +485,9 @@ def optimize_strategy(bars):
     warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
     for i in range(warmup, len(closes) - 1):
         rv = rsis[i]
+        adx_value = adxs[i]
+        if adx_value is None or adx_value < best["min_adx"]:
+            continue
         trend = 1 if fast_values[i] >= slow_values[i] else -1
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
         score = strategy_score(
@@ -467,6 +520,7 @@ def optimize_strategy(bars):
         "required_accuracy": 90,
         "minimum_test_trades": 20,
         "minimum_score": best["min_score"],
+        "minimum_adx": best["min_adx"],
         "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
@@ -477,7 +531,9 @@ def analyze_direction(bars):
         closes, profile["fast"], profile["slow"], profile["momentum"],
         profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"]
     )
-    if not profile["qualified"] or abs(score) < profile["min_score"]:
+    current_adx = adx_series(bars, 14)[-1]
+    if (not profile["qualified"] or abs(score) < profile["min_score"]
+            or current_adx is None or current_adx < profile["min_adx"]):
         return {
             "direction": None, "status": "NO_90_PERCENT_SETUP",
             "message": "Сигнал скрыт: контрольная точность ниже 90%, недостаточно тестовых сделок или текущие условия недостаточно сильные.",
@@ -495,11 +551,13 @@ def analyze_direction(bars):
         "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"]) * 100),
         "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
         "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
+        "adx": round(current_adx, 2) if current_adx is not None else None,
         "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
         "ema_fast": round(e_fast, 8), "ema_slow": round(e_slow, 8),
         "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                      "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"],
-                     "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"]},
+                     "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"],
+                     "minimum_adx": profile["min_adx"]},
         "train_accuracy": profile["train_accuracy"],
         "test_accuracy": profile["test_accuracy"],
         "test_trades": profile["test_trades"],
@@ -559,7 +617,7 @@ def backtest():
             "qualified": profile["qualified"],
             "train_accuracy": profile["train_accuracy"],
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
-                         "momentum_period": profile["momentum"]},
+                         "momentum_period": profile["momentum"], "minimum_adx": profile["min_adx"]},
             "method": "chronological 70/30 split; parameters selected on train only; next closed candle direction",
             "source": "BinoDex direct API"
         })
