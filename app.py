@@ -119,6 +119,9 @@ def aggregate_candles(candles, target_seconds):
 
 CANDLE_CACHE = {}
 
+# Cache completed batch backtests for the same closed-candle snapshot.
+BATCH_BACKTEST_CACHE = {}
+
 
 def fetch_candles(symbol, timeframe, limit=300, category=None):
     if timeframe not in TIMEFRAMES:
@@ -728,6 +731,14 @@ def backtest_batch():
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        snapshot = (
+            symbol, tf, category, len(closed_bars),
+            closed_bars[-1]["time"] if closed_bars else None,
+            closed_bars[-1]["close"] if closed_bars else None
+        )
+        cached = BATCH_BACKTEST_CACHE.get(snapshot)
+        if cached and now - cached[0] < seconds:
+            return jsonify(cached[1])
         results = []
         for expiry_bars in (1, 2, 3, 5):
             try:
@@ -765,7 +776,14 @@ def backtest_batch():
                     "skipped": ("Недостаточно 30 сделок" in message or "Недостаточно свечей" in message),
                     "error": message
                 })
-        return jsonify({"symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars), "results": results})
+        payload = {"symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars), "results": results}
+        BATCH_BACKTEST_CACHE[snapshot] = (now, payload)
+        if len(BATCH_BACKTEST_CACHE) > 500:
+            cutoff = now - max(TIMEFRAMES.values())
+            for key, value in list(BATCH_BACKTEST_CACHE.items()):
+                if value[0] < cutoff:
+                    BATCH_BACKTEST_CACHE.pop(key, None)
+        return jsonify(payload)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
