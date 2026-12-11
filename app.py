@@ -396,9 +396,8 @@ def optimize_strategy(bars):
     if len(closes) < 120:
         raise ValueError(f"Для проверки стратегии нужно не менее 120 закрытых свечей; получено {len(closes)}.")
 
-    # Chronological three-part evaluation:
-    # early segment is used for warm-up/fit, validation chooses a profile,
-    # and the final segment remains untouched until the final score is calculated.
+    # Chronological split: profile selection uses validation only. The final
+    # 30% remains untouched and evaluates one preselected direction.
     test_start = max(90, int(len(closes) * 0.70))
     validation_start = max(60, int(test_start * 0.70))
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
@@ -408,8 +407,6 @@ def optimize_strategy(bars):
     slow_periods = (18, 21, 26, 34)
     momentum_periods = (3, 5, 8)
     score_thresholds = (1, 2, 3)
-    # A compact family of scoring variants broadens the search without
-    # exploding the number of profiles tested on each asset.
     score_variants = (
         (1, 50, 0), (1, 55, 1), (2, 50, 0), (2, 55, 1),
         (2, 60, 1), (3, 55, 0), (3, 60, 1), (1, 60, 1)
@@ -418,7 +415,6 @@ def optimize_strategy(bars):
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
     adxs = adx_series(bars, 14)
-    adx_thresholds = (0, 16, 22)
     candidates = []
 
     for fast in fast_periods:
@@ -428,30 +424,36 @@ def optimize_strategy(bars):
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
                 for trend_weight, rsi_threshold, rsi_weight in score_variants:
-                    for min_adx in adx_thresholds:
+                    for min_adx in (0, 16, 22):
                         for min_score in score_thresholds:
-                            wins = losses = 0
                             warmup = max(slow + 2, momentum_period + 15, 29)
-                            for i in range(max(warmup, validation_start), test_start - 1):
-                                rv = rsis[i]
-                                adx_value = adxs[i]
-                                if adx_value is None or adx_value < min_adx:
+                            # Evaluate BUY and SELL as separate hypotheses. The
+                            # chosen side is fixed before the final test starts.
+                            for selected_direction in (1, -1):
+                                wins = losses = 0
+                                for i in range(max(warmup, validation_start), test_start - 1):
+                                    rv, adx_value = rsis[i], adxs[i]
+                                    if adx_value is None or adx_value < min_adx:
+                                        continue
+                                    trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
+                                    momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
+                                    score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
+                                    if abs(score) < min_score or score == 0:
+                                        continue
+                                    direction = 1 if score > 0 else -1
+                                    if direction != selected_direction:
+                                        continue
+                                    delta = closes[i + 1] - closes[i]
+                                    if delta == 0:
+                                        continue
+                                    if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                                        wins += 1
+                                    else:
+                                        losses += 1
+
+                                resolved = wins + losses
+                                if resolved < 20:
                                     continue
-                                trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
-                                momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                                score = strategy_score(
-                                    trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
-                                )
-                                if abs(score) < min_score or score == 0:
-                                    continue
-                                direction = 1 if score > 0 else -1
-                                delta = closes[i + 1] - closes[i]
-                                if delta > 0 and direction > 0 or delta < 0 and direction < 0:
-                                    wins += 1
-                                elif delta != 0:
-                                    losses += 1
-                            resolved = wins + losses
-                            if resolved >= 30:
                                 p = wins / resolved
                                 z = 1.96
                                 denom = 1 + z * z / resolved
@@ -462,7 +464,7 @@ def optimize_strategy(bars):
                                     "fast": fast, "slow": slow, "momentum": momentum_period,
                                     "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
                                     "rsi_weight": rsi_weight, "min_adx": min_adx,
-                                    "min_score": min_score,
+                                    "min_score": min_score, "selected_direction": selected_direction,
                                     "validation_wins": wins, "validation_losses": losses,
                                     "validation_trades": resolved,
                                     "validation_accuracy": p,
@@ -470,15 +472,11 @@ def optimize_strategy(bars):
                                 })
 
     if not candidates:
-        raise ValueError("Недостаточно 30 сделок на валидационном отрезке для надёжного выбора стратегии.")
+        raise ValueError("Недостаточно 20 сделок выбранного направления на валидационном отрезке.")
 
-    # Prefer profiles with the strongest 95% Wilson lower bound, not a lucky
-    # raw percentage from a small validation sample.
+    # Rank by the conservative Wilson lower confidence bound, not raw accuracy.
     best_validation = max(x["validation_lower_bound"] for x in candidates)
-    competitive = [
-        x for x in candidates
-        if x["validation_lower_bound"] >= best_validation - 0.02
-    ]
+    competitive = [x for x in candidates if x["validation_lower_bound"] >= best_validation - 0.02]
     best = max(competitive, key=lambda x: (
         x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
     ))
@@ -488,19 +486,17 @@ def optimize_strategy(bars):
     buy_wins = buy_losses = sell_wins = sell_losses = 0
     warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
     for i in range(warmup, len(closes) - 1):
-        rv = rsis[i]
-        adx_value = adxs[i]
+        rv, adx_value = rsis[i], adxs[i]
         if adx_value is None or adx_value < best["min_adx"]:
             continue
         trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
         momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
-        score = strategy_score(
-            trend, momentum, rv, best["trend_weight"],
-            best["rsi_threshold"], best["rsi_weight"]
-        )
+        score = strategy_score(trend, momentum, rv, best["trend_weight"], best["rsi_threshold"], best["rsi_weight"])
         if abs(score) < best["min_score"] or score == 0:
             continue
         direction = 1 if score > 0 else -1
+        if direction != best["selected_direction"]:
+            continue
         delta = closes[i + 1] - closes[i]
         if delta == 0:
             draws += 1
@@ -539,6 +535,7 @@ def optimize_strategy(bars):
         "minimum_test_trades": 20,
         "minimum_score": best["min_score"],
         "minimum_adx": best["min_adx"],
+        "selected_direction_label": "BUY" if best["selected_direction"] > 0 else "SELL",
         "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
