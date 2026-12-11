@@ -407,7 +407,7 @@ def adx_series(bars, period=14):
     return result
 
 
-def optimize_strategy(bars, expiry_bars=1):
+def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     """Tune BUY and SELL independently on validation, then score each once on a
     chronologically later, untouched test segment.
     """
@@ -420,16 +420,24 @@ def optimize_strategy(bars, expiry_bars=1):
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
         raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
 
-    fast_periods = (5, 9, 12)
-    slow_periods = (18, 26, 34)
-    momentum_periods = (3, 5)
-    score_thresholds = (1, 2)
-    base_score_variants = ((1, 50, 0), (1, 55, 1), (2, 55, 1), (3, 60, 1))
-    score_variants = tuple(
-        (tw, rt, rw, cw)
-        for tw, rt, rw in base_score_variants
-        for cw in (0, 1)
-    )
+    if fast_mode:
+        # Compact candidate grid for the repeated walk-forward folds.
+        fast_periods = (5, 9)
+        slow_periods = (18, 26)
+        momentum_periods = (3, 5)
+        score_thresholds = (1, 2)
+        score_variants = ((2, 55, 1, 0), (2, 55, 1, 1))
+    else:
+        fast_periods = (5, 9, 12)
+        slow_periods = (18, 26, 34)
+        momentum_periods = (3, 5)
+        score_thresholds = (1, 2)
+        base_score_variants = ((1, 50, 0), (1, 55, 1), (2, 55, 1), (3, 60, 1))
+        score_variants = tuple(
+            (tw, rt, rw, cw)
+            for tw, rt, rw in base_score_variants
+            for cw in (0, 1)
+        )
     adx_thresholds = (18, 24)
     min_gap_bps_values = (0.0, 3.0)
 
@@ -636,7 +644,7 @@ def walk_forward_validate(bars, expiry_bars=1):
         train_end = int(len(bars) * train_fraction)
         fold_end = min(int(len(bars) * end_fraction), len(bars))
         try:
-            _, trained_profile = optimize_strategy(bars[:train_end], expiry_bars)
+            _, trained_profile = optimize_strategy(bars[:train_end], expiry_bars, fast_mode=True)
             trained_sides = trained_profile.get("direction_profiles", {})
         except ValueError:
             trained_sides = {}
