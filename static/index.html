@@ -101,7 +101,7 @@ async function runMassBacktest(){
  const tf=$('tf').value,button=$('mass');
  if(!marketSymbols.length)return;
  button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+marketSymbols.length+' · таймфрейм '+tf;
- const results=[];let done=0,errors=0;
+ const results=[],errorRows=[];let done=0,errors=0;
  try{
   for(let i=0;i<marketSymbols.length;i+=4){
    const batch=marketSymbols.slice(i,i+4);
@@ -111,7 +111,7 @@ async function runMassBacktest(){
      return await get(url);
     }catch(e){return {symbol:asset.symbol,error:e.message}}
    }));
-   completed.forEach(r=>{if(r.error)errors++;else results.push(r)});
+   completed.forEach(r=>{if(r.error){errors++;errorRows.push(r)}else results.push(r)});
    done+=batch.length;
    $('massResult').textContent='Массовый тест: '+done+' / '+marketSymbols.length+' инструментов · '+tf+' · ошибок: '+errors+'. Обрабатываю…';
   }
@@ -124,7 +124,7 @@ async function runMassBacktest(){
   const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,5);
   const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+(r.trades??0)+' сделок · BUY '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+')</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
   const summary=qualified.length?'Показаны только инструменты, прошедшие порог 90%.':'Пока нет инструментов, подтвердивших 90% минимум на 20 тестовых сделках. Эти активы не допускаются к сигналам.';
-  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>';
+  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>'+(errorRows.length?'<div class="bottom"><b>Ошибки проверки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+'</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
  }finally{button.disabled=false}
 }
 $('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
