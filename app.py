@@ -292,15 +292,22 @@ def rsi(values, period=14):
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
     return 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
 
-def strategy_direction(closes, fast, slow, momentum_period):
+def strategy_score(trend, momentum, rv, trend_weight=2, rsi_threshold=55, rsi_weight=1):
+    rsi_vote = 1 if rv is not None and rv >= rsi_threshold else (
+        -1 if rv is not None and rv <= 100 - rsi_threshold else 0
+    )
+    return trend_weight * trend + momentum + rsi_weight * rsi_vote
+
+
+def strategy_direction(closes, fast, slow, momentum_period,
+                       trend_weight=2, rsi_threshold=55, rsi_weight=1):
     e_fast = ema(closes, fast)
     e_slow = ema(closes, slow)
     trend = 1 if e_fast >= e_slow else -1
     momentum = 1 if closes[-1] >= closes[-1 - momentum_period] else -1
     rv = rsi(closes)
-    rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
-    score = 2 * trend + momentum + rsi_vote
-    return (1 if score >= 0 else -1), score, rv, e_fast, e_slow
+    score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
+    return (1 if score > 0 else -1), score, rv, e_fast, e_slow
 
 def ema_series(values, period):
     """EMA values aligned to candle indices; None until the seed is available."""
@@ -354,6 +361,12 @@ def optimize_strategy(bars):
     slow_periods = (18, 21, 26, 34)
     momentum_periods = (3, 5, 8)
     score_thresholds = (1, 2, 3)
+    # A compact family of scoring variants broadens the search without
+    # exploding the number of profiles tested on each asset.
+    score_variants = (
+        (1, 50, 0), (1, 55, 1), (2, 50, 0), (2, 55, 1),
+        (2, 60, 1), (3, 55, 0), (3, 60, 1), (1, 60, 1)
+    )
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
@@ -365,40 +378,43 @@ def optimize_strategy(bars):
                 continue
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
-                for min_score in score_thresholds:
-                    wins = losses = 0
-                    warmup = max(slow + 2, momentum_period + 15)
-                    for i in range(max(warmup, validation_start), test_start - 1):
-                        rv = rsis[i]
-                        trend = 1 if fast_values[i] >= slow_values[i] else -1
-                        momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
-                        rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
-                        score = 2 * trend + momentum + rsi_vote
-                        if abs(score) < min_score:
-                            continue
-                        direction = 1 if score > 0 else -1
-                        delta = closes[i + 1] - closes[i]
-                        if delta > 0 and direction > 0 or delta < 0 and direction < 0:
-                            wins += 1
-                        elif delta != 0:
-                            losses += 1
-                    resolved = wins + losses
-                    # Avoid selecting profiles that look exceptional on a tiny sample.
-                    if resolved >= 30:
-                        p = wins / resolved
-                        z = 1.96
-                        denom = 1 + z * z / resolved
-                        center = p + z * z / (2 * resolved)
-                        margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
-                        lower_bound = (center - margin) / denom
-                        candidates.append({
-                            "fast": fast, "slow": slow, "momentum": momentum_period,
-                            "min_score": min_score,
-                            "validation_wins": wins, "validation_losses": losses,
-                            "validation_trades": resolved,
-                            "validation_accuracy": p,
-                            "validation_lower_bound": lower_bound
-                        })
+                for trend_weight, rsi_threshold, rsi_weight in score_variants:
+                    for min_score in score_thresholds:
+                        wins = losses = 0
+                        warmup = max(slow + 2, momentum_period + 15)
+                        for i in range(max(warmup, validation_start), test_start - 1):
+                            rv = rsis[i]
+                            trend = 1 if fast_values[i] >= slow_values[i] else -1
+                            momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                            score = strategy_score(
+                                trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
+                            )
+                            if abs(score) < min_score or score == 0:
+                                continue
+                            direction = 1 if score > 0 else -1
+                            delta = closes[i + 1] - closes[i]
+                            if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                                wins += 1
+                            elif delta != 0:
+                                losses += 1
+                        resolved = wins + losses
+                        # Avoid selecting profiles that look exceptional on a tiny sample.
+                        if resolved >= 30:
+                            p = wins / resolved
+                            z = 1.96
+                            denom = 1 + z * z / resolved
+                            center = p + z * z / (2 * resolved)
+                            margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
+                            lower_bound = (center - margin) / denom
+                            candidates.append({
+                                "fast": fast, "slow": slow, "momentum": momentum_period,
+                                "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
+                                "rsi_weight": rsi_weight, "min_score": min_score,
+                                "validation_wins": wins, "validation_losses": losses,
+                                "validation_trades": resolved,
+                                "validation_accuracy": p,
+                                "validation_lower_bound": lower_bound
+                            })
 
     if not candidates:
         raise ValueError("Недостаточно 30 сделок на валидационном отрезке для надёжного выбора стратегии.")
@@ -422,8 +438,11 @@ def optimize_strategy(bars):
         trend = 1 if fast_values[i] >= slow_values[i] else -1
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
         rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
-        score = 2 * trend + momentum + rsi_vote
-        if abs(score) < best["min_score"]:
+        score = strategy_score(
+            trend, momentum, rv, best["trend_weight"],
+            best["rsi_threshold"], best["rsi_weight"]
+        )
+        if abs(score) < best["min_score"] or score == 0:
             continue
         direction = 1 if score > 0 else -1
         delta = closes[i + 1] - closes[i]
@@ -456,7 +475,8 @@ def optimize_strategy(bars):
 def analyze_direction(bars):
     closes, profile = optimize_strategy(bars)
     direction, score, rv, e_fast, e_slow = strategy_direction(
-        closes, profile["fast"], profile["slow"], profile["momentum"]
+        closes, profile["fast"], profile["slow"], profile["momentum"],
+        profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"]
     )
     if not profile["qualified"] or abs(score) < profile["min_score"]:
         return {
@@ -467,7 +487,7 @@ def analyze_direction(bars):
             "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
             "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
-            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"]}
+            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"]}
         }
     return {
         "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
@@ -479,7 +499,8 @@ def analyze_direction(bars):
         "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
         "ema_fast": round(e_fast, 8), "ema_slow": round(e_slow, 8),
         "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
-                     "momentum_period": profile["momentum"]},
+                     "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"],
+                     "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"]},
         "train_accuracy": profile["train_accuracy"],
         "test_accuracy": profile["test_accuracy"],
         "test_trades": profile["test_trades"],
