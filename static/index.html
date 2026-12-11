@@ -103,8 +103,8 @@ async function runMassBacktest(){
  button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+marketSymbols.length+' · таймфрейм '+tf;
  const results=[];let done=0,errors=0;
  try{
-  for(let i=0;i<marketSymbols.length;i+=2){
-   const batch=marketSymbols.slice(i,i+2);
+  for(let i=0;i<marketSymbols.length;i+=4){
+   const batch=marketSymbols.slice(i,i+4);
    const completed=await Promise.all(batch.map(async asset=>{
     try{
      const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'');
