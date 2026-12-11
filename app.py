@@ -284,23 +284,72 @@ def strategy_direction(closes, fast, slow, momentum_period):
     score = 2 * trend + momentum + rsi_vote
     return (1 if score >= 0 else -1), score, rv, e_fast, e_slow
 
+def ema_series(values, period):
+    """EMA values aligned to candle indices; None until the seed is available."""
+    result = [None] * len(values)
+    if len(values) < period:
+        return result
+    current = sum(values[:period]) / period
+    result[period - 1] = current
+    alpha = 2 / (period + 1)
+    for i in range(period, len(values)):
+        current = values[i] * alpha + current * (1 - alpha)
+        result[i] = current
+    return result
+
+
+def rsi_series(values, period=14):
+    """Wilder RSI aligned to candle indices."""
+    result = [None] * len(values)
+    if len(values) <= period:
+        return result
+    gains = [0.0] * len(values)
+    losses = [0.0] * len(values)
+    for i in range(1, len(values)):
+        change = values[i] - values[i - 1]
+        gains[i] = max(change, 0.0)
+        losses[i] = max(-change, 0.0)
+    avg_gain = sum(gains[1:period + 1]) / period
+    avg_loss = sum(losses[1:period + 1]) / period
+    result[period] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    for i in range(period + 1, len(values)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+        result[i] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    return result
+
+
 def optimize_strategy(bars):
     closes = [float(x["close"]) for x in bars]
     if len(closes) < 100:
         raise ValueError(f"Для подбора стратегии нужно не менее 100 закрытых свечей; получено {len(closes)}.")
     split = max(80, int(len(closes) * 0.70))
+    fast_periods = (5, 7, 9, 12)
+    slow_periods = (18, 21, 26, 34)
+    momentum_periods = (3, 5, 8)
+
+    # Calculate indicators once. The previous implementation recalculated EMA/RSI
+    # from every growing history slice for every candidate, making each signal slow.
+    emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
+    rsis = rsi_series(closes)
     candidates = []
-    for fast in (5, 7, 9, 12):
-        for slow in (18, 21, 26, 34):
+    for fast in fast_periods:
+        for slow in slow_periods:
             if fast >= slow:
                 continue
-            for momentum_period in (3, 5, 8):
+            fast_values, slow_values = emas[fast], emas[slow]
+            for momentum_period in momentum_periods:
                 wins = losses = 0
-                warmup = max(slow + 2, momentum_period + 15)
+                warmup = max(slow + 1, momentum_period, 14)
                 for i in range(warmup, split - 1):
-                    direction, _, _, _, _ = strategy_direction(closes[:i + 1], fast, slow, momentum_period)
+                    rv = rsis[i]
+                    trend = 1 if fast_values[i] >= slow_values[i] else -1
+                    momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                    rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
+                    score = 2 * trend + momentum + rsi_vote
+                    direction = 1 if score >= 0 else -1
                     delta = closes[i + 1] - closes[i]
-                    if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                    if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
                         wins += 1
                     elif delta != 0:
                         losses += 1
@@ -313,14 +362,18 @@ def optimize_strategy(bars):
                     })
     if not candidates:
         raise ValueError("Недостаточно изменяющихся свечей для подбора стратегии.")
-    # Pick parameters using training data only; never use the test segment to tune.
+    # Select parameters only on the first 70%; the later segment remains untouched.
     best = max(candidates, key=lambda x: (x["train_accuracy"], x["train_wins"] + x["train_losses"]))
+    fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
     wins = losses = draws = 0
-    warmup = max(best["slow"] + 2, best["momentum"] + 15)
-    for i in range(max(split - 1, warmup), len(closes) - 1):
-        direction, _, _, _, _ = strategy_direction(
-            closes[:i + 1], best["fast"], best["slow"], best["momentum"]
-        )
+    warmup = max(best["slow"] + 1, best["momentum"], 14, split - 1)
+    for i in range(warmup, len(closes) - 1):
+        rv = rsis[i]
+        trend = 1 if fast_values[i] >= slow_values[i] else -1
+        momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
+        rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
+        score = 2 * trend + momentum + rsi_vote
+        direction = 1 if score >= 0 else -1
         delta = closes[i + 1] - closes[i]
         if delta == 0:
             draws += 1
