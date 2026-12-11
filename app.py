@@ -416,16 +416,21 @@ def optimize_strategy(bars, expiry_bars=1):
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
         raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
 
-    fast_periods = (5, 7, 9, 12)
-    slow_periods = (18, 21, 26, 34)
-    momentum_periods = (3, 5, 8)
-    score_thresholds = (1, 2, 3)
-    score_variants = (
-        (1, 50, 0, 0), (1, 55, 1, 0), (2, 50, 0, 0), (2, 55, 1, 0),
-        (2, 60, 1, 0), (3, 55, 0, 0), (3, 60, 1, 0), (1, 60, 1, 0),
-        (1, 50, 0, 1), (1, 55, 1, 1), (2, 50, 0, 1), (2, 55, 1, 1),
-        (2, 60, 1, 1), (3, 55, 0, 1), (3, 60, 1, 1), (1, 60, 1, 1)
+    # Compact, deliberately bounded search: retain short/medium/slow EMA
+    # families, two momentum horizons, four RSI/trend mixes and both candle
+    # confirmation modes. Every candidate still uses chronological validation
+    # and an untouched final test segment.
+    fast_periods = (5, 9, 12)
+    slow_periods = (18, 26, 34)
+    momentum_periods = (3, 5)
+    score_thresholds = (1, 2)
+    base_score_variants = ((1, 50, 0), (1, 55, 1), (2, 55, 1), (3, 60, 1))
+    score_variants = tuple(
+        (trend_weight, rsi_threshold, rsi_weight, candle_weight)
+        for trend_weight, rsi_threshold, rsi_weight in base_score_variants
+        for candle_weight in (0, 1)
     )
+    adx_thresholds = (0, 20)
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
@@ -439,7 +444,7 @@ def optimize_strategy(bars, expiry_bars=1):
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
                 for trend_weight, rsi_threshold, rsi_weight, candle_weight in score_variants:
-                    for min_adx in (0, 16, 22):
+                    for min_adx in adx_thresholds:
                         for min_score in score_thresholds:
                             warmup = max(slow + 2, momentum_period + 15, 29)
                             # Evaluate BUY and SELL as separate hypotheses. The
