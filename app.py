@@ -391,7 +391,7 @@ def adx_series(bars, period=14):
     return result
 
 
-def optimize_strategy(bars):
+def optimize_strategy(bars, expiry_bars=1):
     closes = [float(x["close"]) for x in bars]
     if len(closes) < 120:
         raise ValueError(f"Для проверки стратегии нужно не менее 120 закрытых свечей; получено {len(closes)}.")
@@ -431,7 +431,7 @@ def optimize_strategy(bars):
                             # chosen side is fixed before the final test starts.
                             for selected_direction in (1, -1):
                                 wins = losses = 0
-                                for i in range(max(warmup, validation_start), test_start - 1):
+                                for i in range(max(warmup, validation_start), test_start - expiry_bars):
                                     rv, adx_value = rsis[i], adxs[i]
                                     if adx_value is None or adx_value < min_adx:
                                         continue
@@ -443,7 +443,7 @@ def optimize_strategy(bars):
                                     direction = 1 if score > 0 else -1
                                     if direction != selected_direction:
                                         continue
-                                    delta = closes[i + 1] - closes[i]
+                                    delta = closes[i + expiry_bars] - closes[i]
                                     if delta == 0:
                                         continue
                                     if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
@@ -485,7 +485,7 @@ def optimize_strategy(bars):
     wins = losses = draws = 0
     buy_wins = buy_losses = sell_wins = sell_losses = 0
     warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
-    for i in range(warmup, len(closes) - 1):
+    for i in range(warmup, len(closes) - expiry_bars):
         rv, adx_value = rsis[i], adxs[i]
         if adx_value is None or adx_value < best["min_adx"]:
             continue
@@ -542,6 +542,7 @@ def optimize_strategy(bars):
         "validation_start_index": validation_start,
         "required_accuracy": 90,
         "minimum_test_trades": 20,
+        "expiry_bars": expiry_bars,
         "minimum_score": best["min_score"],
         "minimum_adx": best["min_adx"],
         "selected_direction_label": "BUY" if best["selected_direction"] > 0 else "SELL",
@@ -549,8 +550,8 @@ def optimize_strategy(bars):
     })
     return closes, best
 
-def analyze_direction(bars):
-    closes, profile = optimize_strategy(bars)
+def analyze_direction(bars, expiry_bars=1):
+    closes, profile = optimize_strategy(bars, expiry_bars)
     direction, score, rv, e_fast, e_slow = strategy_direction(
         closes, profile["fast"], profile["slow"], profile["momentum"],
         profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"]
@@ -608,7 +609,12 @@ def signal():
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        analysis = analyze_direction(closed_bars)
+        try:
+            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
+        except ValueError:
+            return jsonify({"error": "Некорректная экспирация."}), 400
+        analysis = analyze_direction(closed_bars, expiry_bars)
+        analysis["expiry_bars"] = expiry_bars
         analysis.update({
             "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
             "source": "BinoDex direct API",
@@ -638,9 +644,13 @@ def backtest():
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        _, profile = optimize_strategy(closed_bars)
+        try:
+            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
+        except ValueError:
+            return jsonify({"error": "Некорректная экспирация."}), 400
+        _, profile = optimize_strategy(closed_bars, expiry_bars)
         return jsonify({
-            "symbol": symbol, "timeframe": tf,
+            "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
             "wins": profile["test_wins"], "losses": profile["test_losses"],
             "draws": profile["test_draws"], "trades": profile["test_trades"],
             "buy_wins": profile["buy_wins"], "buy_losses": profile["buy_losses"],
@@ -660,7 +670,7 @@ def backtest():
             "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                          "momentum_period": profile["momentum"], "minimum_adx": profile["min_adx"]},
-            "method": "chronological train/validation/final-test split; direction selected on validation; next closed candle direction",
+            "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
             "source": "BinoDex direct API"
         })
     except ValueError as exc:
