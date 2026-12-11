@@ -93,7 +93,7 @@ async function runBacktest(){
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category);
   const r=await get(url);
-  $('backtestResult').textContent='Walk-forward тест · '+r.symbol+' '+r.timeframe+': '+r.wins+' плюсовых / '+r.losses+' отрицательных. Точность: '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · порог: ≥'+r.required_accuracy+'% · статус: '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
+  $('backtestResult').textContent='Walk-forward · '+r.symbol+' '+r.timeframe+' · свечей: '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок (нижняя граница 95%: '+r.validation_confidence_floor+'%). Независимый тест: '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' ничьих · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · порог: ≥'+r.required_accuracy+'% и ≥20 сделок · '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
