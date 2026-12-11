@@ -6,7 +6,7 @@ from flask import Flask, jsonify, request, send_from_directory
 app = Flask(__name__, static_folder="static")
 BINODEX_API = "https://api.binodex.app"
 TIMEFRAMES = {
-    "3s": 3, "5s": 5, "10s": 10, "15s": 15, "30s": 30,
+    "15s": 15, "30s": 30,
     "1m": 60, "2m": 120, "5m": 300, "10m": 600,
     "15m": 900, "30m": 1800, "1h": 3600
 }
