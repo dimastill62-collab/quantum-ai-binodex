@@ -495,23 +495,32 @@ def optimize_strategy(bars):
         if abs(score) < best["min_score"] or score == 0:
             continue
         direction = 1 if score > 0 else -1
-        if direction != best["selected_direction"]:
-            continue
         delta = closes[i + 1] - closes[i]
         if delta == 0:
-            draws += 1
-        elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
-            wins += 1
-            if direction > 0:
+            if direction == best["selected_direction"]:
+                draws += 1
+            continue
+
+        side_won = (delta > 0 and direction > 0) or (delta < 0 and direction < 0)
+        # Keep raw BUY/SELL diagnostics for every generated setup, while the
+        # qualification metric below counts only the validation-selected side.
+        if direction > 0:
+            if side_won:
                 buy_wins += 1
             else:
-                sell_wins += 1
-        else:
-            losses += 1
-            if direction > 0:
                 buy_losses += 1
+        else:
+            if side_won:
+                sell_wins += 1
             else:
                 sell_losses += 1
+
+        if direction != best["selected_direction"]:
+            continue
+        if side_won:
+            wins += 1
+        else:
+            losses += 1
 
     tested = wins + losses
     accuracy = wins / tested * 100 if tested else None
