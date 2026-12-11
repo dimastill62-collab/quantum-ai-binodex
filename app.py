@@ -457,6 +457,10 @@ def optimize_strategy(bars, expiry_bars=1):
                                             continue
                                         trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                                         momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
+                                        # Only take continuation setups: EMA trend and momentum must agree
+                                        # with the direction being evaluated, reducing counter-trend entries.
+                                        if trend != selected_direction or momentum != selected_direction:
+                                            continue
                                         score = strategy_score(
                                             trend, momentum, rv, trend_weight, rsi_threshold,
                                             rsi_weight, candle_vote(bars[i]), candle_weight
@@ -508,6 +512,8 @@ def optimize_strategy(bars, expiry_bars=1):
                 continue
             trend = 1 if emas[best["fast"]][i] > emas[best["slow"]][i] else (-1 if emas[best["fast"]][i] < emas[best["slow"]][i] else 0)
             momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
+            if trend != selected_direction or momentum != selected_direction:
+                continue
             score = strategy_score(
                 trend, momentum, rv, best["trend_weight"], best["rsi_threshold"],
                 best["rsi_weight"], candle_vote(bars[i]), best["candle_weight"]
@@ -602,8 +608,11 @@ def analyze_direction(bars, expiry_bars=1):
             side_profile["rsi_weight"], candle_vote(bars[-1]), side_profile["candle_weight"]
         )
         side = 1 if side_name == "BUY" else -1
+        live_trend = 1 if e_fast > e_slow else (-1 if e_fast < e_slow else 0)
+        live_momentum = 1 if closes[-1] > closes[-1 - side_profile["momentum"]] else (-1 if closes[-1] < closes[-1 - side_profile["momentum"]] else 0)
         setup = (
-            direction == side and abs(score) >= side_profile["min_score"]
+            direction == side and live_trend == side and live_momentum == side
+            and abs(score) >= side_profile["min_score"]
             and current_adx is not None and current_adx >= side_profile["min_adx"]
             and abs(e_fast - e_slow) / max(abs(closes[-1]), 1e-12) * 10000 >= side_profile["min_gap_bps"]
         )
