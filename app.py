@@ -336,7 +336,8 @@ def signal():
         analysis.update({
             "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
             "source": "BinoDex direct API",
-            "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок."
+            "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
+            "candles": closed_bars
         })
         return jsonify(analysis)
     except ValueError as exc:
