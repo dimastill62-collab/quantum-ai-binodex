@@ -117,9 +117,19 @@ def aggregate_candles(candles, target_seconds):
     return [grouped[key] for key in sorted(grouped)]
 
 
+CANDLE_CACHE = {}
+
+
 def fetch_candles(symbol, timeframe, limit=300, category=None):
     if timeframe not in TIMEFRAMES:
         raise ValueError("Неподдерживаемый таймфрейм.")
+    cache_key = (symbol, timeframe, limit, category)
+    cached = CANDLE_CACHE.get(cache_key)
+    now_mono = time.monotonic()
+    # Candles cannot change before the selected timeframe closes; reuse the
+    # same BinoDex response for signal and backtest requests in that interval.
+    if cached and now_mono - cached[0] < TIMEFRAMES[timeframe]:
+        return [dict(row) for row in cached[1]]
     target_seconds = TIMEFRAMES[timeframe]
 
     # BinoDex has been observed to provide 1-second and 1-minute candles.
@@ -165,7 +175,15 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
     if not source_candles:
         return []
     candles = source_candles if target_seconds == source_seconds else aggregate_candles(source_candles, target_seconds)
-    return candles[-limit:]
+    result = candles[-limit:]
+    CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result])
+    # Keep memory bounded on long-running instances.
+    if len(CANDLE_CACHE) > 500:
+        expired = [key for key, value in CANDLE_CACHE.items()
+                   if time.monotonic() - value[0] >= TIMEFRAMES.get(key[1], 60)]
+        for key in expired:
+            CANDLE_CACHE.pop(key, None)
+    return result
 
 @app.get("/")
 def index():
