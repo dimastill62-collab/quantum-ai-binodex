@@ -307,7 +307,7 @@ def strategy_direction(closes, fast, slow, momentum_period,
     momentum = 1 if closes[-1] > closes[-1 - momentum_period] else (-1 if closes[-1] < closes[-1 - momentum_period] else 0)
     rv = rsi(closes)
     score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
-    return (1 if score > 0 else -1), score, rv, e_fast, e_slow
+    return (1 if score > 0 else (-1 if score < 0 else 0)), score, rv, e_fast, e_slow
 
 def ema_series(values, period):
     """EMA values aligned to candle indices; None until the seed is available."""
@@ -492,7 +492,7 @@ def optimize_strategy(bars):
         if adx_value is None or adx_value < best["min_adx"]:
             continue
         trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
-        momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
+        momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
         score = strategy_score(
             trend, momentum, rv, best["trend_weight"],
             best["rsi_threshold"], best["rsi_weight"]
