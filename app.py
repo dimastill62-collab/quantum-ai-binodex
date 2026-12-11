@@ -574,6 +574,8 @@ def signal():
     symbol = request.args.get("symbol", "").strip()
     tf = request.args.get("tf", "1m")
     category = request.args.get("category", "").strip() or None
+    if tf not in TIMEFRAMES:
+        return jsonify({"error": "Неподдерживаемый таймфрейм."}), 400
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
@@ -602,6 +604,8 @@ def backtest():
     symbol = request.args.get("symbol", "").strip()
     tf = request.args.get("tf", "1m")
     category = request.args.get("category", "").strip() or None
+    if tf not in TIMEFRAMES:
+        return jsonify({"error": "Неподдерживаемый таймфрейм."}), 400
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
@@ -620,6 +624,10 @@ def backtest():
             "minimum_score": profile["min_score"],
             "qualified": profile["qualified"],
             "train_accuracy": profile["train_accuracy"],
+            "validation_accuracy": profile["validation_accuracy"],
+            "validation_trades": profile["validation_trades"],
+            "validation_confidence_floor": profile["validation_confidence_floor"],
+            "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                          "momentum_period": profile["momentum"], "minimum_adx": profile["min_adx"]},
             "method": "chronological 70/30 split; parameters selected on train only; next closed candle direction",
