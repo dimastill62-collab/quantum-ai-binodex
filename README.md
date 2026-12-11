@@ -1,25 +1,27 @@
 # QUANTUM AI BinoDex
 
-Standalone signal terminal for BinoDex. The application reads market data and calculates informational BUY / SELL / HOLD signals. It does not place trades.
+Standalone informational signal terminal using the public read-only BinoDex market-data endpoints. It does not place trades and does not require a Telegram bot, OTCharts account, API key, browser cookie, or trading credential.
 
 ## Data source
 
-The application uses the public read-only BinoDex endpoints observed in the broker web client:
-
-- `GET https://api.binodex.app/v1/pairs` — instrument catalog and trading availability.
+- `GET https://api.binodex.app/v1/pairs` — instrument catalog and binary availability.
 - `GET https://api.binodex.app/v1/klines` — compact OHLC candles.
 
-The observed public endpoints responded without a logged-in browser session. No OTCharts account, API key, browser cookie, or trading credential is configured or required by this application.
-
-The app filters the pair catalog to instruments with `isAvailableBinary=true` and `isOpen=true`. The catalog response provided during development contained 396 total instruments, of which 135 were marked available for binary trading and open at that time. Availability can change.
+The app filters instruments to those marked `isAvailableBinary=true` and open at the time the catalog is fetched. Availability and payouts can change.
 
 ## Timeframes
 
-The interface offers 3 seconds through 1 hour. The 3-second interval is aggregated from real 1-second BinoDex candles. Other intervals are requested directly from the BinoDex klines endpoint. The endpoint must return sufficient history for a signal; if an interval is unsupported or the broker returns no candles, the UI reports that instead of fabricating data.
+The UI offers 3s, 5s, 10s, 15s, 30s, 1m, 2m, 5m, 10m, 15m, 30m and 1h.
 
-## Signal calculation
+The app uses BinoDex 1-second candles as the base for sub-minute intervals and BinoDex 1-minute candles as the base for minute/hour intervals. Larger intervals are aggregated from actual broker OHLC candles; no prices from other exchanges are substituted. Historical candles are fetched in bounded pages. If BinoDex does not return enough history or rejects a base interval, the API reports an error instead of fabricating candles. The availability of each interval should be confirmed against the live broker API.
 
-The current baseline uses EMA 9/21/50, RSI 14, and short momentum. BUY / SELL is emitted only when the combined score reaches the configured threshold; otherwise the result is HOLD. This is a technical indicator baseline, not a verified accuracy claim. Run chronological out-of-sample backtests before relying on any performance percentage.
+## Signals and validation
+
+The current signal engine always returns a direction (BUY or SELL), based on an automatically selected EMA/momentum/RSI profile. It does not emit HOLD.
+
+For each instrument and timeframe, candidate parameters are selected on the earlier 70% of the available closed-candle history. The reported test accuracy is measured on the later 30%, which is not used for parameter selection. The target is the direction of the next candle close relative to the current close; flat candles are counted separately.
+
+This is a directional candle test, not a net-profit or binary-option payout simulation. It does not include payout, spread, execution delay, slippage, or future market conditions. A displayed percentage is historical test performance, not a promise or guarantee. Short histories can produce unstable estimates.
 
 ## Run locally
 
