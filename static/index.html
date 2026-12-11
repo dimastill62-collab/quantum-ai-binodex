@@ -56,8 +56,8 @@ async function loadData(){
  const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
  $('load').disabled=true;$('message').textContent='Загружаю реальные свечи BinoDex и рассчитываю сигнал…';$('selected').textContent=symbol;
  try{
-  const [c,s]=await Promise.all([get(queryFor(symbol,tf,300)),get(queryFor(symbol,tf,0))]);
-  const bars=(c.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
+  const s=await get(queryFor(symbol,tf,0));
+  const bars=(s.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
   if(!bars.length)throw Error('Для этого инструмента и таймфрейма свечи не получены.');
   candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей BinoDex · таймфрейм '+tf;
   $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;$('score').textContent='Исторический тест: '+(s.test_accuracy===null?'—':s.test_accuracy+'%')+' · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
