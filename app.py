@@ -383,26 +383,35 @@ def optimize_strategy(bars):
                         elif delta != 0:
                             losses += 1
                     resolved = wins + losses
-                    if resolved >= 12:
+                    # Avoid selecting profiles that look exceptional on a tiny sample.
+                    if resolved >= 30:
+                        p = wins / resolved
+                        z = 1.96
+                        denom = 1 + z * z / resolved
+                        center = p + z * z / (2 * resolved)
+                        margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
+                        lower_bound = (center - margin) / denom
                         candidates.append({
                             "fast": fast, "slow": slow, "momentum": momentum_period,
                             "min_score": min_score,
                             "validation_wins": wins, "validation_losses": losses,
                             "validation_trades": resolved,
-                            "validation_accuracy": wins / resolved
+                            "validation_accuracy": p,
+                            "validation_lower_bound": lower_bound
                         })
 
     if not candidates:
-        raise ValueError("Недостаточно сделок на валидационном отрезке для выбора стратегии.")
+        raise ValueError("Недостаточно 30 сделок на валидационном отрезке для надёжного выбора стратегии.")
 
-    # Select by the separate validation segment, not by the in-sample training score.
-    best_validation = max(x["validation_accuracy"] for x in candidates)
+    # Prefer profiles with the strongest 95% Wilson lower bound, not a lucky
+    # raw percentage from a small validation sample.
+    best_validation = max(x["validation_lower_bound"] for x in candidates)
     competitive = [
         x for x in candidates
-        if x["validation_accuracy"] >= best_validation - 0.02
+        if x["validation_lower_bound"] >= best_validation - 0.02
     ]
     best = max(competitive, key=lambda x: (
-        x["validation_trades"], x["validation_accuracy"]
+        x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
     ))
 
     fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
@@ -432,6 +441,7 @@ def optimize_strategy(bars):
         "test_trades": tested,
         "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
         "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
+        "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
         "train_accuracy": round(best["validation_accuracy"] * 100, 2),
         "validation_trades": best["validation_trades"],
         "test_start_index": test_start,
