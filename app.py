@@ -405,37 +405,34 @@ def adx_series(bars, period=14):
 
 
 def optimize_strategy(bars, expiry_bars=1):
+    """Tune BUY and SELL independently on validation, then score each once on a
+    chronologically later, untouched test segment.
+    """
     closes = [float(x["close"]) for x in bars]
     if len(closes) < 120:
         raise ValueError(f"Для проверки стратегии нужно не менее 120 закрытых свечей; получено {len(closes)}.")
 
-    # Chronological split: profile selection uses validation only. The final
-    # 30% remains untouched and evaluates one preselected direction.
     test_start = max(90, int(len(closes) * 0.70))
     validation_start = max(60, int(test_start * 0.70))
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
         raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
 
-    # Compact, deliberately bounded search: retain short/medium/slow EMA
-    # families, two momentum horizons, four RSI/trend mixes and both candle
-    # confirmation modes. Every candidate still uses chronological validation
-    # and an untouched final test segment.
     fast_periods = (5, 9, 12)
     slow_periods = (18, 26, 34)
     momentum_periods = (3, 5)
     score_thresholds = (1, 2)
     base_score_variants = ((1, 50, 0), (1, 55, 1), (2, 55, 1), (3, 60, 1))
     score_variants = tuple(
-        (trend_weight, rsi_threshold, rsi_weight, candle_weight)
-        for trend_weight, rsi_threshold, rsi_weight in base_score_variants
-        for candle_weight in (0, 1)
+        (tw, rt, rw, cw)
+        for tw, rt, rw in base_score_variants
+        for cw in (0, 1)
     )
     adx_thresholds = (0, 20)
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
     adxs = adx_series(bars, 14)
-    candidates = []
+    candidates = {1: [], -1: []}
 
     for fast in fast_periods:
         for slow in slow_periods:
@@ -447,20 +444,18 @@ def optimize_strategy(bars, expiry_bars=1):
                     for min_adx in adx_thresholds:
                         for min_score in score_thresholds:
                             warmup = max(slow + 2, momentum_period + 15, 29)
-                            # Evaluate BUY and SELL as separate hypotheses. The
-                            # chosen side is fixed before the final test starts.
                             for selected_direction in (1, -1):
                                 wins = losses = 0
                                 for i in range(max(warmup, validation_start), test_start - expiry_bars):
                                     rv, adx_value = rsis[i], adxs[i]
-                                    if adx_value is None or adx_value < min_adx:
+                                    if rv is None or adx_value is None or adx_value < min_adx:
                                         continue
                                     trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                                     momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                                    candle = candle_vote(bars[i])
-                                    score = strategy_score(trend, momentum, rv, trend_weight,
-                                                           rsi_threshold, rsi_weight,
-                                                           candle, candle_weight)
+                                    score = strategy_score(
+                                        trend, momentum, rv, trend_weight, rsi_threshold,
+                                        rsi_weight, candle_vote(bars[i]), candle_weight
+                                    )
                                     if abs(score) < min_score or score == 0:
                                         continue
                                     direction = 1 if score > 0 else -1
@@ -473,111 +468,107 @@ def optimize_strategy(bars, expiry_bars=1):
                                         wins += 1
                                     else:
                                         losses += 1
-
-                                resolved = wins + losses
-                                if resolved < 30:
+                                trades = wins + losses
+                                if trades < 30:
                                     continue
-                                p = wins / resolved
-                                z = 1.96
-                                denom = 1 + z * z / resolved
-                                center = p + z * z / (2 * resolved)
-                                margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
-                                lower_bound = (center - margin) / denom
-                                candidates.append({
+                                p = wins / trades
+                                candidates[selected_direction].append({
                                     "fast": fast, "slow": slow, "momentum": momentum_period,
                                     "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
                                     "rsi_weight": rsi_weight, "min_adx": min_adx,
                                     "min_score": min_score, "candle_weight": candle_weight,
                                     "selected_direction": selected_direction,
                                     "validation_wins": wins, "validation_losses": losses,
-                                    "validation_trades": resolved,
-                                    "validation_accuracy": p,
-                                    "validation_lower_bound": lower_bound
+                                    "validation_trades": trades, "validation_accuracy": p,
+                                    "validation_lower_bound": wilson_lower_bound(wins, trades)
                                 })
 
-    if not candidates:
+    profiles = {}
+    for selected_direction in (1, -1):
+        pool = candidates[selected_direction]
+        if not pool:
+            continue
+        best_validation = max(x["validation_lower_bound"] for x in pool)
+        competitive = [x for x in pool if x["validation_lower_bound"] >= best_validation - 0.02]
+        best = max(competitive, key=lambda x: (
+            x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
+        ))
+        wins = losses = draws = 0
+        for i in range(test_start, len(closes) - expiry_bars):
+            rv, adx_value = rsis[i], adxs[i]
+            if rv is None or adx_value is None or adx_value < best["min_adx"]:
+                continue
+            trend = 1 if emas[best["fast"]][i] > emas[best["slow"]][i] else (-1 if emas[best["fast"]][i] < emas[best["slow"]][i] else 0)
+            momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
+            score = strategy_score(
+                trend, momentum, rv, best["trend_weight"], best["rsi_threshold"],
+                best["rsi_weight"], candle_vote(bars[i]), best["candle_weight"]
+            )
+            if abs(score) < best["min_score"] or score == 0:
+                continue
+            direction = 1 if score > 0 else -1
+            if direction != selected_direction:
+                continue
+            delta = closes[i + expiry_bars] - closes[i]
+            if delta == 0:
+                draws += 1
+            elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                wins += 1
+            else:
+                losses += 1
+
+        tested = wins + losses
+        accuracy = wins / tested * 100 if tested else None
+        best.update({
+            "test_wins": wins, "test_losses": losses, "test_draws": draws,
+            "test_trades": tested,
+            "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
+            "test_confidence_floor": round(wilson_lower_bound(wins, tested) * 100, 2) if tested else None,
+            "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
+            "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
+            "train_accuracy": round(best["validation_accuracy"] * 100, 2),
+            "minimum_validation_trades": 30,
+            "required_accuracy": 90, "minimum_test_trades": 20,
+            "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
+            "minimum_adx": best["min_adx"],
+            "selected_direction_label": "BUY" if selected_direction > 0 else "SELL",
+            "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
+        })
+        profiles[selected_direction] = best
+
+    if not profiles:
         raise ValueError("Недостаточно 30 сделок выбранного направления на валидационном отрезке.")
 
-    # Rank by the conservative Wilson lower confidence bound, not raw accuracy.
-    best_validation = max(x["validation_lower_bound"] for x in candidates)
-    competitive = [x for x in candidates if x["validation_lower_bound"] >= best_validation - 0.02]
-    best = max(competitive, key=lambda x: (
-        x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
+    primary = max(profiles.values(), key=lambda x: (
+        x["validation_confidence_floor"], x["validation_accuracy"], x["validation_trades"]
     ))
-
-    fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
-    wins = losses = draws = 0
-    buy_wins = buy_losses = sell_wins = sell_losses = 0
-    warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
-    for i in range(warmup, len(closes) - expiry_bars):
-        rv, adx_value = rsis[i], adxs[i]
-        if adx_value is None or adx_value < best["min_adx"]:
-            continue
-        trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
-        momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
-        candle = candle_vote(bars[i])
-        score = strategy_score(trend, momentum, rv, best["trend_weight"],
-                               best["rsi_threshold"], best["rsi_weight"],
-                               candle, best["candle_weight"])
-        if abs(score) < best["min_score"] or score == 0:
-            continue
-        direction = 1 if score > 0 else -1
-        delta = closes[i + expiry_bars] - closes[i]
-        if delta == 0:
-            if direction == best["selected_direction"]:
-                draws += 1
-            continue
-
-        side_won = (delta > 0 and direction > 0) or (delta < 0 and direction < 0)
-        # Keep raw BUY/SELL diagnostics for every generated setup, while the
-        # qualification metric below counts only the validation-selected side.
-        if direction > 0:
-            if side_won:
-                buy_wins += 1
-            else:
-                buy_losses += 1
-        else:
-            if side_won:
-                sell_wins += 1
-            else:
-                sell_losses += 1
-
-        if direction != best["selected_direction"]:
-            continue
-        if side_won:
-            wins += 1
-        else:
-            losses += 1
-
-    tested = wins + losses
-    accuracy = wins / tested * 100 if tested else None
-    best.update({
-        "test_wins": wins, "test_losses": losses, "test_draws": draws,
-        "test_trades": tested,
-        "buy_wins": buy_wins, "buy_losses": buy_losses,
-        "buy_trades": buy_wins + buy_losses,
-        "buy_accuracy": round(buy_wins / (buy_wins + buy_losses) * 100, 2) if buy_wins + buy_losses else None,
-        "sell_wins": sell_wins, "sell_losses": sell_losses,
-        "sell_trades": sell_wins + sell_losses,
-        "sell_accuracy": round(sell_wins / (sell_wins + sell_losses) * 100, 2) if sell_wins + sell_losses else None,
-        "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
-        "test_confidence_floor": round(wilson_lower_bound(wins, tested) * 100, 2) if tested else None,
-        "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
-        "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
-        "train_accuracy": round(best["validation_accuracy"] * 100, 2),
-        "validation_trades": best["validation_trades"],
-        "minimum_validation_trades": 30,
+    primary = dict(primary)
+    primary["direction_profiles"] = {
+        ("BUY" if side > 0 else "SELL"): dict(profile)
+        for side, profile in profiles.items()
+    }
+    buy = profiles.get(1)
+    sell = profiles.get(-1)
+    primary.update({
+        "buy_wins": buy["test_wins"] if buy else 0,
+        "buy_losses": buy["test_losses"] if buy else 0,
+        "buy_trades": buy["test_trades"] if buy else 0,
+        "buy_accuracy": buy["test_accuracy"] if buy else None,
+        "sell_wins": sell["test_wins"] if sell else 0,
+        "sell_losses": sell["test_losses"] if sell else 0,
+        "sell_trades": sell["test_trades"] if sell else 0,
+        "sell_accuracy": sell["test_accuracy"] if sell else None,
+        "test_wins": primary["test_wins"],
+        "test_losses": primary["test_losses"],
+        "test_draws": primary["test_draws"],
+        "test_trades": primary["test_trades"],
+        "test_accuracy": primary["test_accuracy"],
+        "qualified": any(p["qualified"] for p in profiles.values()),
+        "selected_direction_label": primary["selected_direction_label"],
         "test_start_index": test_start,
-        "validation_start_index": validation_start,
-        "required_accuracy": 90,
-        "minimum_test_trades": 20,
-        "expiry_bars": expiry_bars,
-        "minimum_score": best["min_score"],
-        "minimum_adx": best["min_adx"],
-        "selected_direction_label": "BUY" if best["selected_direction"] > 0 else "SELL",
-        "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
+        "validation_start_index": validation_start
     })
-    return closes, best
+    return closes, primary
 
 def wilson_lower_bound(wins, total, z=1.96):
     """95% Wilson lower confidence bound for a measured hit rate."""
