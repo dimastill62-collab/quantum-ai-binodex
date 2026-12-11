@@ -452,7 +452,7 @@ def optimize_strategy(bars, expiry_bars=1):
                                         losses += 1
 
                                 resolved = wins + losses
-                                if resolved < 20:
+                                if resolved < 30:
                                     continue
                                 p = wins / resolved
                                 z = 1.96
@@ -472,7 +472,7 @@ def optimize_strategy(bars, expiry_bars=1):
                                 })
 
     if not candidates:
-        raise ValueError("Недостаточно 20 сделок выбранного направления на валидационном отрезке.")
+        raise ValueError("Недостаточно 30 сделок выбранного направления на валидационном отрезке.")
 
     # Rank by the conservative Wilson lower confidence bound, not raw accuracy.
     best_validation = max(x["validation_lower_bound"] for x in candidates)
@@ -538,6 +538,7 @@ def optimize_strategy(bars, expiry_bars=1):
         "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
         "train_accuracy": round(best["validation_accuracy"] * 100, 2),
         "validation_trades": best["validation_trades"],
+        "minimum_validation_trades": 30,
         "test_start_index": test_start,
         "validation_start_index": validation_start,
         "required_accuracy": 90,
@@ -666,6 +667,7 @@ def backtest():
             "train_accuracy": profile["train_accuracy"],
             "validation_accuracy": profile["validation_accuracy"],
             "validation_trades": profile["validation_trades"],
+            "minimum_validation_trades": profile["minimum_validation_trades"],
             "validation_confidence_floor": profile["validation_confidence_floor"],
             "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
