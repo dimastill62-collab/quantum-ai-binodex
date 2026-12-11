@@ -452,6 +452,9 @@ def optimize_strategy(bars, expiry_bars=1):
                                         rv, adx_value = rsis[i], adxs[i]
                                         if rv is None or adx_value is None or adx_value < min_adx:
                                             continue
+                                        gap_bps = abs(fast_values[i] - slow_values[i]) / max(abs(closes[i]), 1e-12) * 10000
+                                        if gap_bps < min_gap_bps:
+                                            continue
                                         trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                                         momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
                                         score = strategy_score(
@@ -627,7 +630,7 @@ def analyze_direction(bars, expiry_bars=1):
             "strategy": {"ema_fast": p["fast"], "ema_slow": p["slow"],
                          "momentum_period": p["momentum"], "trend_weight": p["trend_weight"],
                          "rsi_threshold": p["rsi_threshold"], "rsi_weight": p["rsi_weight"],
-                         "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"]},
+                         "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"], "minimum_ema_gap_bps": p["min_gap_bps"]},
             "train_accuracy": p["train_accuracy"],
             "test_accuracy": p["test_accuracy"],
             "test_confidence_floor": p["test_confidence_floor"],
@@ -661,7 +664,7 @@ def analyze_direction(bars, expiry_bars=1):
         "strategy": {"ema_fast": p["fast"], "ema_slow": p["slow"],
                      "momentum_period": p["momentum"], "trend_weight": p["trend_weight"],
                      "rsi_threshold": p["rsi_threshold"], "rsi_weight": p["rsi_weight"],
-                     "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"]}
+                     "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"], "minimum_ema_gap_bps": p["min_gap_bps"]}
     }
 
 @app.get("/api/signal")
@@ -741,7 +744,7 @@ def backtest():
             "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                          "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
-                         "minimum_adx": profile["min_adx"]},
+                         "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
             "source": "BinoDex direct API"
         })
