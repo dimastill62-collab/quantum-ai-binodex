@@ -347,14 +347,16 @@ def optimize_strategy(bars):
                     momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
                     rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
                     score = 2 * trend + momentum + rsi_vote
-                    direction = 1 if score >= 0 else -1
+                    if abs(score) < 3:
+                        continue
+                    direction = 1 if score > 0 else -1
                     delta = closes[i + 1] - closes[i]
                     if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
                         wins += 1
                     elif delta != 0:
                         losses += 1
                 resolved = wins + losses
-                if resolved >= 20:
+                if resolved >= 12:
                     candidates.append({
                         "fast": fast, "slow": slow, "momentum": momentum_period,
                         "train_wins": wins, "train_losses": losses,
@@ -373,21 +375,27 @@ def optimize_strategy(bars):
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
         rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
         score = 2 * trend + momentum + rsi_vote
-        direction = 1 if score >= 0 else -1
+        if abs(score) < 3:
+            continue
+        direction = 1 if score > 0 else -1
         delta = closes[i + 1] - closes[i]
         if delta == 0:
-            draws += 1
+            continue
         elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
             wins += 1
         else:
             losses += 1
     tested = wins + losses
+    accuracy = (wins / tested * 100) if tested else None
     best.update({
-        "test_wins": wins, "test_losses": losses, "test_draws": draws,
-        "test_trades": tested + draws,
-        "test_accuracy": round(wins / tested * 100, 2) if tested else None,
+        "test_wins": wins, "test_losses": losses, "test_draws": 0,
+        "test_trades": tested,
+        "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
         "train_accuracy": round(best["train_accuracy"] * 100, 2),
-        "test_start_index": split
+        "test_start_index": split,
+        "required_accuracy": 90,
+        "minimum_test_trades": 20,
+        "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
 
@@ -396,8 +404,18 @@ def analyze_direction(bars):
     direction, score, rv, e_fast, e_slow = strategy_direction(
         closes, profile["fast"], profile["slow"], profile["momentum"]
     )
+    if not profile["qualified"]:
+        return {
+            "direction": None, "status": "NO_90_PERCENT_SETUP",
+            "message": "Сигнал скрыт: контрольная точность ниже 90% или недостаточно тестовых сделок.",
+            "required_accuracy": 90, "test_accuracy": profile["test_accuracy"],
+            "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
+            "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
+            "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
+            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"]}
+        }
     return {
-        "direction": "BUY" if direction > 0 else "SELL",
+        "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
         "score": score, "max_score": 4,
         "strength": round(abs(score) / 4 * 100),
         "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
