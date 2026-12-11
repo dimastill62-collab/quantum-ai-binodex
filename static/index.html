@@ -71,9 +71,18 @@ async function loadData(){
   const bars=(s.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
   if(!bars.length)throw Error('Для этого инструмента и таймфрейма свечи не получены.');
   candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей BinoDex · таймфрейм '+tf;
-  $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;$('score').textContent='Исторический тест: '+(s.test_accuracy===null?'—':s.test_accuracy+'%')+' · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
-  $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;
-  $('message').textContent=s.note;$('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA';
+  if(s.status!=='QUALIFIED'){
+   $('direction').textContent='НЕТ СИГНАЛА';$('direction').className='direction NEUTRAL';
+   $('score').textContent='Требование: ≥90% · тест: '+(s.test_accuracy??'—')+'% · сделок: '+(s.test_trades??0);
+   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent='—';$('ema21').textContent='—';
+   $('message').textContent=s.message||'Сигнал не прошёл контроль качества 90%. Новая сделка не рекомендуется.';
+  }else{
+   $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;
+   $('score').textContent='Проверенная точность: '+s.test_accuracy+'% · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
+   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;
+   $('message').textContent=s.note||'Сигнал прошёл контроль качества 90%.';
+  }
+  $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥90%';
  }catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.';$('direction').textContent='НЕТ ДАННЫХ';$('direction').className='direction NEUTRAL';$('score').textContent='Сигнал не рассчитан'}
  finally{$('load').disabled=false}
 }
