@@ -63,45 +63,71 @@ def compact_rows(payload):
         deduped[candle["time"]] = candle
     return list(deduped.values())
 
+def aggregate_candles(candles, target_seconds):
+    grouped = {}
+    for candle in candles:
+        bucket = candle["time"] - candle["time"] % target_seconds
+        if bucket not in grouped:
+            grouped[bucket] = {
+                "time": bucket, "open": candle["open"], "high": candle["high"],
+                "low": candle["low"], "close": candle["close"]
+            }
+        else:
+            bar = grouped[bucket]
+            bar["high"] = max(bar["high"], candle["high"])
+            bar["low"] = min(bar["low"], candle["low"])
+            bar["close"] = candle["close"]
+    return [grouped[key] for key in sorted(grouped)]
+
+
 def fetch_candles(symbol, timeframe, limit=300, category=None):
     if timeframe not in TIMEFRAMES:
         raise ValueError("Неподдерживаемый таймфрейм.")
-    seconds = TIMEFRAMES[timeframe]
-    # The broker API has been observed to expose 1-second and 5-second
-    # compact candles. Build 3s bars from real 1s candles, never from ticks
-    # or prices from another exchange.
-    source_interval = "1s" if timeframe == "3s" else timeframe
-    source_seconds = 1 if timeframe == "3s" else seconds
-    source_limit = min(1000, limit * 3 if timeframe == "3s" else limit)
+    target_seconds = TIMEFRAMES[timeframe]
+
+    # BinoDex has been observed to provide 1-second and 1-minute candles.
+    # Build intermediate/higher intervals only from BinoDex OHLC data.
+    source_interval = "1s" if target_seconds < 60 else "1m"
+    source_seconds = 1 if target_seconds < 60 else 60
+    ratio = target_seconds // source_seconds
+    required = limit * ratio + ratio
     end_ms = int(time.time() * 1000)
-    start_ms = end_ms - source_seconds * source_limit * 1000
-    params = {
-        "symbol": symbol,
-        "interval": source_interval,
-        "startTime": start_ms,
-        "endTime": end_ms,
-        "limit": source_limit,
-        "format": "compact"
-    }
-    if category:
-        params["category"] = category
-    payload = binodex_get("/v1/klines", params=params, timeout=25)
-    candles = compact_rows(payload)
-    if timeframe == "3s":
-        grouped = {}
-        for candle in candles:
-            bucket = candle["time"] - candle["time"] % 3
-            if bucket not in grouped:
-                grouped[bucket] = {
-                    "time": bucket, "open": candle["open"], "high": candle["high"],
-                    "low": candle["low"], "close": candle["close"]
-                }
-            else:
-                bar = grouped[bucket]
-                bar["high"] = max(bar["high"], candle["high"])
-                bar["low"] = min(bar["low"], candle["low"])
-                bar["close"] = candle["close"]
-        candles = [grouped[key] for key in sorted(grouped)]
+    start_ms = end_ms - source_seconds * required * 1000
+
+    candles_by_time = {}
+    cursor_ms = start_ms
+    pages = 0
+    while cursor_ms < end_ms and pages < 30 and len(candles_by_time) < required:
+        remaining = required - len(candles_by_time)
+        params = {
+            "symbol": symbol,
+            "interval": source_interval,
+            "startTime": cursor_ms,
+            "endTime": end_ms,
+            "limit": min(1000, max(30, remaining)),
+            "format": "compact"
+        }
+        if category:
+            params["category"] = category
+        payload = binodex_get("/v1/klines", params=params, timeout=25)
+        page = compact_rows(payload)
+        pages += 1
+        if not page:
+            break
+        for candle in page:
+            candles_by_time[candle["time"]] = candle
+        last_time = max(candle["time"] for candle in page)
+        next_cursor = (last_time + source_seconds) * 1000
+        if next_cursor <= cursor_ms:
+            break
+        cursor_ms = next_cursor
+        if len(page) < 30 or last_time * 1000 >= end_ms - source_seconds * 1000:
+            break
+
+    source_candles = [candles_by_time[key] for key in sorted(candles_by_time)]
+    if not source_candles:
+        return []
+    candles = source_candles if target_seconds == source_seconds else aggregate_candles(source_candles, target_seconds)
     return candles[-limit:]
 
 @app.get("/")
