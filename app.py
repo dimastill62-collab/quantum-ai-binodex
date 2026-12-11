@@ -437,7 +437,6 @@ def optimize_strategy(bars):
         rv = rsis[i]
         trend = 1 if fast_values[i] >= slow_values[i] else -1
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
-        rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
         score = strategy_score(
             trend, momentum, rv, best["trend_weight"],
             best["rsi_threshold"], best["rsi_weight"]
@@ -492,8 +491,8 @@ def analyze_direction(bars):
     return {
         "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
         "minimum_score": profile["min_score"],
-        "score": score, "max_score": 4,
-        "strength": round(abs(score) / 4 * 100),
+        "score": score, "max_score": profile["trend_weight"] + 1 + profile["rsi_weight"],
+        "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"]) * 100),
         "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
         "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
         "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
