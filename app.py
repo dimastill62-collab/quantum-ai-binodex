@@ -34,6 +34,43 @@ def get_pairs():
         raise RuntimeError("Неизвестный формат ответа BinoDex /v1/pairs.")
     return pairs
 
+def flag_is_true(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def available_binary_pairs():
+    pairs = get_pairs()
+    available = [
+        p for p in pairs
+        if flag_is_true(p.get("isAvailableBinary"))
+        and flag_is_true(p.get("isOpen"), default=True)
+        and p.get("symbol")
+    ]
+    available.sort(key=lambda p: (
+        -int(p.get("popularity") or 0),
+        -int(p.get("payout") or 0),
+        str(p.get("symbol", ""))
+    ))
+    return pairs, available
+
+
+def public_symbol_rows(available):
+    return [{
+        "symbol": p["symbol"],
+        "name": p.get("fullName") or p.get("name") or p["symbol"],
+        "label": p.get("label") or p.get("name") or p["symbol"],
+        "category": p.get("category") or "",
+        "isOTC": flag_is_true(p.get("isOTC")),
+        "payout": p.get("payout"),
+        "lastPrice": p.get("lastPrice"),
+        "digits": p.get("digits")
+    } for p in available]
+
+
 def compact_rows(payload):
     rows = payload.get("data", payload) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
@@ -138,6 +175,24 @@ def index():
 def health():
     return jsonify({"ok": True, "service": "QUANTUM AI BinoDex", "provider": "BinoDex direct API"})
 
+@app.get("/api/bootstrap")
+def bootstrap():
+    try:
+        pairs, available = available_binary_pairs()
+        return jsonify({
+            "connected": True,
+            "venue_access": True,
+            "total_pairs": len(pairs),
+            "binary_pairs": len(available),
+            "symbols": public_symbol_rows(available),
+            "count": len(available),
+            "source": "BinoDex direct API",
+            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
+        })
+    except Exception as exc:
+        return jsonify({"connected": False, "error": str(exc), "message": str(exc)}), 503
+
+
 @app.get("/api/status")
 def status():
     result = {
@@ -146,43 +201,28 @@ def status():
         "key_required": False
     }
     try:
-        pairs = get_pairs()
-        binary = [p for p in pairs if p.get("isAvailableBinary") and p.get("isOpen", True)]
+        pairs, available = available_binary_pairs()
         result.update({
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
-            "binary_pairs": len(binary),
-            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(binary)}."
+            "binary_pairs": len(available),
+            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
         })
     except Exception as exc:
         result.update({"connected": False, "venue_access": False, "message": str(exc)})
     return jsonify(result)
 
+
 @app.get("/api/symbols")
 def symbols():
     try:
-        pairs = get_pairs()
-        # Show instruments explicitly marked available for binary trading.
-        available = [
-            p for p in pairs
-            if p.get("isAvailableBinary") and p.get("isOpen", True) and p.get("symbol")
-        ]
-        available.sort(key=lambda p: (
-            -int(p.get("popularity") or 0),
-            -int(p.get("payout") or 0),
-            str(p.get("symbol", ""))
-        ))
-        return jsonify({"symbols": [{
-            "symbol": p["symbol"],
-            "name": p.get("fullName") or p.get("name") or p["symbol"],
-            "label": p.get("label") or p.get("name") or p["symbol"],
-            "category": p.get("category") or "",
-            "isOTC": bool(p.get("isOTC")),
-            "payout": p.get("payout"),
-            "lastPrice": p.get("lastPrice"),
-            "digits": p.get("digits")
-        } for p in available], "count": len(available), "source": "BinoDex direct API"})
+        pairs, available = available_binary_pairs()
+        return jsonify({
+            "symbols": public_symbol_rows(available),
+            "count": len(available),
+            "source": "BinoDex direct API"
+        })
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
 
