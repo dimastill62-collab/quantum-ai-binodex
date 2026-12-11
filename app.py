@@ -420,6 +420,12 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
         raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
 
+    # The short walk-forward training windows contain fewer validation bars.
+    # Lower only the inner candidate minimum there; the outer WF folds still
+    # require >=5 trades each, and the final untouched holdout still requires
+    # >=20 trades at >=90% accuracy.
+    minimum_validation_trades = 5 if fast_mode else 30
+
     if fast_mode:
         # Compact candidate grid for the repeated walk-forward folds.
         fast_periods = (5,)
@@ -491,7 +497,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                         else:
                                             losses += 1
                                     trades = wins + losses
-                                    if trades < 30:
+                                    if trades < minimum_validation_trades:
                                         continue
                                     p = wins / trades
                                     candidates[selected_direction].append({
