@@ -97,8 +97,8 @@ async function runMassBacktest(){
   }
   results.sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1));
   const qualified=results.filter(r=>r.accuracy!==null&&r.accuracy!==undefined&&r.trades>=20&&r.accuracy>=85);
-  const top=results.slice(0,10);
-  const rows=top.map(r=>'<div class="mass-row"><span>'+r.symbol+' · '+r.trades+' сделок</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
+  const top=results.slice(0,10);const safe=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));
+  const rows=top.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.trades+' сделок</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
   $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Данных для теста: '+results.length+'. Ошибок: '+errors+'. Результатов ≥85% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет результатов')+'</div><div class="bottom">Это историческая точность на тестовом отрезке, а не гарантия будущих сделок. Сравнение корректно только при достаточном числе сделок.</div>';
  }finally{button.disabled=false}
 }
