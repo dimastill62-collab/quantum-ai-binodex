@@ -424,7 +424,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     # Lower only the inner candidate minimum there; the outer WF folds still
     # require >=5 trades each, and the final untouched holdout still requires
     # >=20 trades at >=90% accuracy.
-    minimum_validation_trades = 5 if fast_mode else 30
+    minimum_validation_trades = 12 if fast_mode else 30
 
     if fast_mode:
         # Compact candidate grid for the repeated walk-forward folds.
@@ -560,7 +560,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
             "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
             "train_accuracy": round(best["validation_accuracy"] * 100, 2),
-            "minimum_validation_trades": 30,
+            "minimum_validation_trades": minimum_validation_trades,
             "required_accuracy": 90, "minimum_test_trades": 20,
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
             "minimum_adx": best["min_adx"],
@@ -570,7 +570,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
         profiles[selected_direction] = best
 
     if not profiles:
-        raise ValueError("Недостаточно 30 сделок выбранного направления на валидационном отрезке.")
+        raise ValueError(f"Недостаточно {minimum_validation_trades} сделок выбранного направления на валидационном отрезке.")
 
     eligible = [p for p in profiles.values() if p["qualified"]]
     primary = max(eligible or list(profiles.values()), key=lambda x: (
@@ -928,7 +928,7 @@ def backtest_batch():
                 message = str(exc)
                 results.append({
                     "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
-                    "skipped": ("Недостаточно 30 сделок" in message or "Недостаточно свечей" in message),
+                    "skipped": ("Недостаточно" in message),
                     "error": message
                 })
         payload = {"symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars), "results": results}
