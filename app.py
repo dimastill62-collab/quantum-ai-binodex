@@ -427,12 +427,14 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     minimum_validation_trades = 12 if fast_mode else 30
 
     if fast_mode:
-        # Compact candidate grid for the repeated walk-forward folds.
-        fast_periods = (5,)
+        # Broader but still bounded candidate grid for walk-forward folds.
+        # This explores more than one EMA regime and score mix without
+        # relaxing the outer 90% / minimum-sample qualification rules.
+        fast_periods = (5, 9)
         slow_periods = (18, 26)
         momentum_periods = (3, 5)
         score_thresholds = (1, 2)
-        score_variants = ((2, 55, 1, 1),)
+        score_variants = ((2, 55, 1, 1), (1, 55, 1, 0))
     else:
         fast_periods = (5, 9, 12)
         slow_periods = (18, 26, 34)
