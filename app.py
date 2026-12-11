@@ -305,24 +305,27 @@ def candle_vote(bar, min_body_ratio=0.25):
 
 
 def strategy_score(trend, momentum, rv, trend_weight=2, rsi_threshold=55,
-                   rsi_weight=1, candle=0, candle_weight=0):
+                   rsi_weight=1, candle=0, candle_weight=0, entry_mode="continuation"):
     rsi_vote = 1 if rv is not None and rv > rsi_threshold else (
         -1 if rv is not None and rv < 100 - rsi_threshold else 0
     )
+    if entry_mode == "pullback":
+        momentum = -momentum
+        rsi_vote = -rsi_vote
     return (trend_weight * trend + momentum + rsi_weight * rsi_vote
             + candle_weight * candle)
 
 
 def strategy_direction(closes, fast, slow, momentum_period,
                        trend_weight=2, rsi_threshold=55, rsi_weight=1,
-                       candle=0, candle_weight=0):
+                       candle=0, candle_weight=0, entry_mode="continuation"):
     e_fast = ema(closes, fast)
     e_slow = ema(closes, slow)
     trend = 1 if e_fast > e_slow else (-1 if e_fast < e_slow else 0)
     momentum = 1 if closes[-1] > closes[-1 - momentum_period] else (-1 if closes[-1] < closes[-1 - momentum_period] else 0)
     rv = rsi(closes)
     score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold,
-                            rsi_weight, candle, candle_weight)
+                            rsi_weight, candle, candle_weight, entry_mode)
     return (1 if score > 0 else (-1 if score < 0 else 0)), score, rv, e_fast, e_slow
 
 def ema_series(values, period):
@@ -478,40 +481,45 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                         for min_gap_bps in min_gap_bps_values:
                             for min_score in score_thresholds:
                                 for selected_direction in (1, -1):
-                                    wins = losses = 0
-                                    for rv, adx_value, gap_bps, trend, momentum, candle, delta in feature_rows:
-                                        if adx_value < min_adx or gap_bps < min_gap_bps:
+                                    for entry_mode in ("continuation", "pullback"):
+                                        wins = losses = 0
+                                        for rv, adx_value, gap_bps, trend, momentum, candle, delta in feature_rows:
+                                            if adx_value < min_adx or gap_bps < min_gap_bps or trend != selected_direction:
+                                                continue
+                                            if entry_mode == "continuation" and momentum != selected_direction:
+                                                continue
+                                            if entry_mode == "pullback" and (momentum != -selected_direction or
+                                                    (selected_direction > 0 and rv > 50) or
+                                                    (selected_direction < 0 and rv < 50)):
+                                                continue
+                                            score = strategy_score(
+                                                trend, momentum, rv, trend_weight, rsi_threshold,
+                                                rsi_weight, candle, candle_weight, entry_mode
+                                            )
+                                            if abs(score) < min_score or score == 0:
+                                                continue
+                                            direction = 1 if score > 0 else -1
+                                            if direction != selected_direction or delta == 0:
+                                                continue
+                                            if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                                                wins += 1
+                                            else:
+                                                losses += 1
+                                        trades = wins + losses
+                                        if trades < minimum_validation_trades:
                                             continue
-                                        # Only take continuation setups: EMA trend and momentum must agree.
-                                        if trend != selected_direction or momentum != selected_direction:
-                                            continue
-                                        score = strategy_score(
-                                            trend, momentum, rv, trend_weight, rsi_threshold,
-                                            rsi_weight, candle, candle_weight
-                                        )
-                                        if abs(score) < min_score or score == 0:
-                                            continue
-                                        direction = 1 if score > 0 else -1
-                                        if direction != selected_direction or delta == 0:
-                                            continue
-                                        if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
-                                            wins += 1
-                                        else:
-                                            losses += 1
-                                    trades = wins + losses
-                                    if trades < minimum_validation_trades:
-                                        continue
-                                    p = wins / trades
-                                    candidates[selected_direction].append({
-                                        "fast": fast, "slow": slow, "momentum": momentum_period,
-                                        "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
-                                        "rsi_weight": rsi_weight, "min_adx": min_adx,
-                                        "min_score": min_score, "min_gap_bps": min_gap_bps, "candle_weight": candle_weight,
-                                        "selected_direction": selected_direction,
-                                        "validation_wins": wins, "validation_losses": losses,
-                                        "validation_trades": trades, "validation_accuracy": p,
-                                        "validation_lower_bound": wilson_lower_bound(wins, trades)
-                                    })
+                                        p = wins / trades
+                                        candidates[selected_direction].append({
+                                            "entry_mode": entry_mode,
+                                            "fast": fast, "slow": slow, "momentum": momentum_period,
+                                            "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
+                                            "rsi_weight": rsi_weight, "min_adx": min_adx,
+                                            "min_score": min_score, "min_gap_bps": min_gap_bps, "candle_weight": candle_weight,
+                                            "selected_direction": selected_direction,
+                                            "validation_wins": wins, "validation_losses": losses,
+                                            "validation_trades": trades, "validation_accuracy": p,
+                                            "validation_lower_bound": wilson_lower_bound(wins, trades)
+                                        })
 
     profiles = {}
     for selected_direction in (1, -1):
@@ -533,11 +541,18 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                 continue
             trend = 1 if emas[best["fast"]][i] > emas[best["slow"]][i] else (-1 if emas[best["fast"]][i] < emas[best["slow"]][i] else 0)
             momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
-            if trend != selected_direction or momentum != selected_direction:
+            mode = best.get("entry_mode", "continuation")
+            if trend != selected_direction:
+                continue
+            if mode == "continuation" and momentum != selected_direction:
+                continue
+            if mode == "pullback" and (momentum != -selected_direction or
+                    (selected_direction > 0 and rv > 50) or
+                    (selected_direction < 0 and rv < 50)):
                 continue
             score = strategy_score(
                 trend, momentum, rv, best["trend_weight"], best["rsi_threshold"],
-                best["rsi_weight"], candle_vote(bars[i]), best["candle_weight"]
+                best["rsi_weight"], candle_vote(bars[i]), best["candle_weight"], mode
             )
             if abs(score) < best["min_score"] or score == 0:
                 continue
@@ -675,12 +690,18 @@ def walk_forward_validate(bars, expiry_bars=1):
                         continue
                     trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                     momentum = 1 if closes[i] > closes[i - profile["momentum"]] else (-1 if closes[i] < closes[i - profile["momentum"]] else 0)
-                    if trend != side or momentum != side:
+                    mode = profile.get("entry_mode", "continuation")
+                    if trend != side:
+                        continue
+                    if mode == "continuation" and momentum != side:
+                        continue
+                    if mode == "pullback" and (momentum != -side or
+                            (side > 0 and rv > 50) or (side < 0 and rv < 50)):
                         continue
                     score = strategy_score(
                         trend, momentum, rv, profile["trend_weight"],
                         profile["rsi_threshold"], profile["rsi_weight"],
-                        candle_vote(bars[i]), profile["candle_weight"]
+                        candle_vote(bars[i]), profile["candle_weight"], mode
                     )
                     if abs(score) < profile["min_score"] or score == 0:
                         continue
@@ -749,13 +770,20 @@ def analyze_direction(bars, expiry_bars=1):
         direction, score, rv, e_fast, e_slow = strategy_direction(
             closes, side_profile["fast"], side_profile["slow"], side_profile["momentum"],
             side_profile["trend_weight"], side_profile["rsi_threshold"],
-            side_profile["rsi_weight"], candle_vote(bars[-1]), side_profile["candle_weight"]
+            side_profile["rsi_weight"], candle_vote(bars[-1]), side_profile["candle_weight"],
+            side_profile.get("entry_mode", "continuation")
         )
         side = 1 if side_name == "BUY" else -1
         live_trend = 1 if e_fast > e_slow else (-1 if e_fast < e_slow else 0)
         live_momentum = 1 if closes[-1] > closes[-1 - side_profile["momentum"]] else (-1 if closes[-1] < closes[-1 - side_profile["momentum"]] else 0)
+        entry_mode = side_profile.get("entry_mode", "continuation")
+        momentum_matches = (
+            live_momentum == side if entry_mode == "continuation"
+            else live_momentum == -side and rv is not None and
+                 ((side > 0 and rv <= 50) or (side < 0 and rv >= 50))
+        )
         setup = (
-            direction == side and live_trend == side and live_momentum == side
+            direction == side and live_trend == side and momentum_matches
             and abs(score) >= side_profile["min_score"]
             and current_adx is not None and current_adx >= side_profile["min_adx"]
             and abs(e_fast - e_slow) / max(abs(closes[-1]), 1e-12) * 10000 >= side_profile["min_gap_bps"]
