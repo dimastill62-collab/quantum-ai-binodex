@@ -485,6 +485,7 @@ def optimize_strategy(bars):
 
     fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
     wins = losses = draws = 0
+    buy_wins = buy_losses = sell_wins = sell_losses = 0
     warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
     for i in range(warmup, len(closes) - 1):
         rv = rsis[i]
@@ -505,14 +506,28 @@ def optimize_strategy(bars):
             draws += 1
         elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
             wins += 1
+            if direction > 0:
+                buy_wins += 1
+            else:
+                sell_wins += 1
         else:
             losses += 1
+            if direction > 0:
+                buy_losses += 1
+            else:
+                sell_losses += 1
 
     tested = wins + losses
     accuracy = wins / tested * 100 if tested else None
     best.update({
         "test_wins": wins, "test_losses": losses, "test_draws": draws,
         "test_trades": tested,
+        "buy_wins": buy_wins, "buy_losses": buy_losses,
+        "buy_trades": buy_wins + buy_losses,
+        "buy_accuracy": round(buy_wins / (buy_wins + buy_losses) * 100, 2) if buy_wins + buy_losses else None,
+        "sell_wins": sell_wins, "sell_losses": sell_losses,
+        "sell_trades": sell_wins + sell_losses,
+        "sell_accuracy": round(sell_wins / (sell_wins + sell_losses) * 100, 2) if sell_wins + sell_losses else None,
         "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
         "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
         "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
@@ -618,6 +633,10 @@ def backtest():
             "symbol": symbol, "timeframe": tf,
             "wins": profile["test_wins"], "losses": profile["test_losses"],
             "draws": profile["test_draws"], "trades": profile["test_trades"],
+            "buy_wins": profile["buy_wins"], "buy_losses": profile["buy_losses"],
+            "buy_trades": profile["buy_trades"], "buy_accuracy": profile["buy_accuracy"],
+            "sell_wins": profile["sell_wins"], "sell_losses": profile["sell_losses"],
+            "sell_trades": profile["sell_trades"], "sell_accuracy": profile["sell_accuracy"],
             "accuracy": profile["test_accuracy"],
             "required_accuracy": 90,
             "minimum_test_trades": 20,
