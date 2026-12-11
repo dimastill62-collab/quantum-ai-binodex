@@ -330,7 +330,7 @@ def optimize_strategy(bars):
     # Test both the former strict entry threshold and a more frequent,
     # still directionally aligned threshold. The untouched test segment
     # decides whether either threshold is actually eligible for live use.
-    score_thresholds = (2, 3)
+    score_thresholds = (1, 2, 3)
 
     # Calculate indicators once. The previous implementation recalculated EMA/RSI
     # from every growing history slice for every candidate, making each signal slow.
@@ -361,7 +361,7 @@ def optimize_strategy(bars):
                     elif delta != 0:
                         losses += 1
                 resolved = wins + losses
-                if resolved >= 12:
+                if resolved >= 20:
                     candidates.append({
                         "fast": fast, "slow": slow, "momentum": momentum_period,
                         "min_score": min_score,
@@ -372,7 +372,16 @@ def optimize_strategy(bars):
     if not candidates:
         raise ValueError("Недостаточно изменяющихся свечей для подбора стратегии.")
     # Select parameters only on the first 70%; the later segment remains untouched.
-    best = max(candidates, key=lambda x: (x["train_accuracy"], x["train_wins"] + x["train_losses"]))
+    # Among candidates within 3 percentage points of the best training accuracy,
+    # prefer the profile with more historical entries to improve signal frequency.
+    best_train_accuracy = max(x["train_accuracy"] for x in candidates)
+    competitive = [
+        x for x in candidates
+        if x["train_accuracy"] >= best_train_accuracy - 0.03
+    ]
+    best = max(competitive, key=lambda x: (
+        x["train_trades"], x["train_accuracy"]
+    ))
     fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
     wins = losses = draws = 0
     warmup = max(best["slow"] + 2, best["momentum"] + 15, split - 1)
