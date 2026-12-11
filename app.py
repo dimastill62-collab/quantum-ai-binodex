@@ -339,70 +339,75 @@ def rsi_series(values, period=14):
 
 def optimize_strategy(bars):
     closes = [float(x["close"]) for x in bars]
-    if len(closes) < 100:
-        raise ValueError(f"Для подбора стратегии нужно не менее 100 закрытых свечей; получено {len(closes)}.")
-    split = max(80, int(len(closes) * 0.70))
+    if len(closes) < 120:
+        raise ValueError(f"Для проверки стратегии нужно не менее 120 закрытых свечей; получено {len(closes)}.")
+
+    # Chronological three-part evaluation:
+    # early segment is used for warm-up/fit, validation chooses a profile,
+    # and the final segment remains untouched until the final score is calculated.
+    test_start = max(90, int(len(closes) * 0.70))
+    validation_start = max(60, int(test_start * 0.70))
+    if test_start - validation_start < 25 or len(closes) - test_start < 25:
+        raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
+
     fast_periods = (5, 7, 9, 12)
     slow_periods = (18, 21, 26, 34)
     momentum_periods = (3, 5, 8)
-    # Test both the former strict entry threshold and a more frequent,
-    # still directionally aligned threshold. The untouched test segment
-    # decides whether either threshold is actually eligible for live use.
     score_thresholds = (1, 2, 3)
 
-    # Calculate indicators once. The previous implementation recalculated EMA/RSI
-    # from every growing history slice for every candidate, making each signal slow.
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
     candidates = []
+
     for fast in fast_periods:
         for slow in slow_periods:
             if fast >= slow:
                 continue
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
-              for min_score in score_thresholds:
-                wins = losses = 0
-                warmup = max(slow + 2, momentum_period + 15)
-                for i in range(warmup, split - 1):
-                    rv = rsis[i]
-                    trend = 1 if fast_values[i] >= slow_values[i] else -1
-                    momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
-                    rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
-                    score = 2 * trend + momentum + rsi_vote
-                    if abs(score) < min_score:
-                        continue
-                    direction = 1 if score > 0 else -1
-                    delta = closes[i + 1] - closes[i]
-                    if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
-                        wins += 1
-                    elif delta != 0:
-                        losses += 1
-                resolved = wins + losses
-                if resolved >= 20:
-                    candidates.append({
-                        "fast": fast, "slow": slow, "momentum": momentum_period,
-                        "min_score": min_score,
-                        "train_wins": wins, "train_losses": losses,
-                        "train_trades": resolved,
-                        "train_accuracy": wins / resolved
-                    })
+                for min_score in score_thresholds:
+                    wins = losses = 0
+                    warmup = max(slow + 2, momentum_period + 15)
+                    for i in range(max(warmup, validation_start), test_start - 1):
+                        rv = rsis[i]
+                        trend = 1 if fast_values[i] >= slow_values[i] else -1
+                        momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                        rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
+                        score = 2 * trend + momentum + rsi_vote
+                        if abs(score) < min_score:
+                            continue
+                        direction = 1 if score > 0 else -1
+                        delta = closes[i + 1] - closes[i]
+                        if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                            wins += 1
+                        elif delta != 0:
+                            losses += 1
+                    resolved = wins + losses
+                    if resolved >= 12:
+                        candidates.append({
+                            "fast": fast, "slow": slow, "momentum": momentum_period,
+                            "min_score": min_score,
+                            "validation_wins": wins, "validation_losses": losses,
+                            "validation_trades": resolved,
+                            "validation_accuracy": wins / resolved
+                        })
+
     if not candidates:
-        raise ValueError("Недостаточно изменяющихся свечей для подбора стратегии.")
-    # Select parameters only on the first 70%; the later segment remains untouched.
-    # Among candidates within 3 percentage points of the best training accuracy,
-    # prefer the profile with more historical entries to improve signal frequency.
-    best_train_accuracy = max(x["train_accuracy"] for x in candidates)
+        raise ValueError("Недостаточно сделок на валидационном отрезке для выбора стратегии.")
+
+    # Select by the separate validation segment, not by the in-sample training score.
+    best_validation = max(x["validation_accuracy"] for x in candidates)
     competitive = [
         x for x in candidates
-        if x["train_accuracy"] >= best_train_accuracy - 0.03
+        if x["validation_accuracy"] >= best_validation - 0.02
     ]
     best = max(competitive, key=lambda x: (
-        x["train_trades"], x["train_accuracy"]
+        x["validation_trades"], x["validation_accuracy"]
     ))
+
     fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
     wins = losses = draws = 0
-    warmup = max(best["slow"] + 2, best["momentum"] + 15, split - 1)
+    warmup = max(best["slow"] + 2, best["momentum"] + 15, test_start)
     for i in range(warmup, len(closes) - 1):
         rv = rsis[i]
         trend = 1 if fast_values[i] >= slow_values[i] else -1
@@ -414,23 +419,25 @@ def optimize_strategy(bars):
         direction = 1 if score > 0 else -1
         delta = closes[i + 1] - closes[i]
         if delta == 0:
-            continue
+            draws += 1
         elif (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
             wins += 1
         else:
             losses += 1
+
     tested = wins + losses
-    accuracy = (wins / tested * 100) if tested else None
+    accuracy = wins / tested * 100 if tested else None
     best.update({
-        "test_wins": wins, "test_losses": losses, "test_draws": 0,
+        "test_wins": wins, "test_losses": losses, "test_draws": draws,
         "test_trades": tested,
         "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
-        "train_accuracy": round(best["train_accuracy"] * 100, 2),
-        "test_start_index": split,
+        "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
+        "validation_trades": best["validation_trades"],
+        "test_start_index": test_start,
+        "validation_start_index": validation_start,
         "required_accuracy": 90,
         "minimum_test_trades": 20,
         "minimum_score": best["min_score"],
-        "train_trades": best["train_trades"],
         "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
@@ -477,7 +484,7 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 300, category)
+        bars = fetch_candles(symbol, tf, 600, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
