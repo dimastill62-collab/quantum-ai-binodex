@@ -106,8 +106,8 @@ async function runMassBacktest(){
  button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+tasks.length+' проверок · '+marketSymbols.length+' активов × 4 экспирации · '+tf;
  const results=[],errorRows=[];let done=0,errors=0;
  try{
-  for(let i=0;i<tasks.length;i+=2){
-   const batch=tasks.slice(i,i+2);
+  for(let i=0;i<tasks.length;i+=4){
+   const batch=tasks.slice(i,i+4);
    const completed=await Promise.all(batch.map(async task=>{
     try{
      const {asset,expiry}=task;
