@@ -39,6 +39,7 @@ function initChart(){
  new ResizeObserver(()=>chart.applyOptions({width:$('chart').clientWidth})).observe($('chart'));
 }
 async function get(url){const r=await fetch(url);const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка запроса');return j}
+async function getWithRetry(url,attempts=2){let last;for(let n=0;n<attempts;n++){try{return await get(url)}catch(e){last=e;if(n+1<attempts)await new Promise(resolve=>setTimeout(resolve,900*(n+1)))}}throw last}
 function queryFor(symbol,tf,limit){
  const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
  return '/api/'+(limit?'candles':'signal')+'?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+(limit?'&limit='+limit:'');
@@ -52,7 +53,7 @@ async function boot(){
   $('message').textContent=data.message;
   sel.innerHTML='';
   marketSymbols=data.symbols||[];
-  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · '+(x.payout??'—')+'%';sel.appendChild(o)});
+  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
   if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено инструментов: '+data.count+'. Источник: BinoDex.';await loadData()}
   else {sel.innerHTML='<option value="">Нет доступных бинарных инструментов</option>';$('message').textContent='BinoDex подключён, но не вернул доступных бинарных инструментов.'}
  }catch(e){
@@ -103,12 +104,12 @@ async function runMassBacktest(){
  button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+marketSymbols.length+' · таймфрейм '+tf;
  const results=[],errorRows=[];let done=0,errors=0;
  try{
-  for(let i=0;i<marketSymbols.length;i+=4){
-   const batch=marketSymbols.slice(i,i+4);
+  for(let i=0;i<marketSymbols.length;i+=2){
+   const batch=marketSymbols.slice(i,i+2);
    const completed=await Promise.all(batch.map(async asset=>{
     try{
      const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'');
-     return await get(url);
+     return await getWithRetry(url,2);
     }catch(e){return {symbol:asset.symbol,error:e.message}}
    }));
    completed.forEach(r=>{if(r.error){errors++;errorRows.push(r)}else results.push(r)});
