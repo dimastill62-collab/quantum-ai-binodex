@@ -13,7 +13,7 @@ The app filters instruments to those marked `isAvailableBinary=true` and open at
 
 The UI offers 3s, 5s, 10s, 15s, 30s, 1m, 2m, 5m, 10m, 15m, 30m and 1h.
 
-The app uses BinoDex 1-second candles as the base for sub-minute intervals and BinoDex 1-minute candles as the base for minute/hour intervals. Larger intervals are aggregated from actual broker OHLC candles; no prices from other exchanges are substituted. Historical candles are fetched in bounded pages. If BinoDex does not return enough history or rejects a base interval, the API reports an error instead of fabricating candles. The availability of each interval should be confirmed against the live broker API.
+The app uses BinoDex 1-second candles as the base for 15s and 30s intervals, and BinoDex 1-minute candles as the base for minute/hour intervals. Larger intervals are aggregated from actual broker OHLC candles; no prices from other exchanges are substituted. Historical candles are fetched in bounded pages. If BinoDex does not return enough history or rejects a base interval, the API reports an error instead of fabricating candles. The availability of each interval should be confirmed against the live broker API.
 
 ## Signals and validation
 
