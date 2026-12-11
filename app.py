@@ -545,7 +545,8 @@ def analyze_direction(bars):
             "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
             "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
-            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"]}
+            "adx": round(current_adx, 2) if current_adx is not None else None,
+            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "minimum_adx": profile["min_adx"]}
         }
     return {
         "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
