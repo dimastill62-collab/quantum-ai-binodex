@@ -556,6 +556,7 @@ def optimize_strategy(bars, expiry_bars=1):
         "sell_trades": sell_wins + sell_losses,
         "sell_accuracy": round(sell_wins / (sell_wins + sell_losses) * 100, 2) if sell_wins + sell_losses else None,
         "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
+        "test_confidence_floor": round(wilson_lower_bound(wins, tested) * 100, 2) if tested else None,
         "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
         "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
         "train_accuracy": round(best["validation_accuracy"] * 100, 2),
@@ -572,6 +573,17 @@ def optimize_strategy(bars, expiry_bars=1):
         "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
+
+def wilson_lower_bound(wins, total, z=1.96):
+    """95% Wilson lower confidence bound for a measured hit rate."""
+    if total <= 0:
+        return None
+    p = wins / total
+    denom = 1 + z * z / total
+    center = p + z * z / (2 * total)
+    margin = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5)
+    return max(0.0, (center - margin) / denom)
+
 
 def analyze_direction(bars, expiry_bars=1):
     closes, profile = optimize_strategy(bars, expiry_bars)
@@ -602,8 +614,8 @@ def analyze_direction(bars, expiry_bars=1):
     return {
         "direction": "BUY" if direction > 0 else "SELL", "selected_direction": profile["selected_direction_label"], "status": "QUALIFIED", "required_accuracy": 90,
         "minimum_score": profile["min_score"],
-        "score": score, "max_score": profile["trend_weight"] + 1 + profile["rsi_weight"],
-        "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"]) * 100),
+        "score": score, "max_score": profile["trend_weight"] + 1 + profile["rsi_weight"] + profile["candle_weight"],
+        "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"] + profile["candle_weight"]) * 100),
         "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
         "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
         "adx": round(current_adx, 2) if current_adx is not None else None,
@@ -616,6 +628,7 @@ def analyze_direction(bars, expiry_bars=1):
                      "minimum_adx": profile["min_adx"]},
         "train_accuracy": profile["train_accuracy"],
         "test_accuracy": profile["test_accuracy"],
+        "test_confidence_floor": profile["test_confidence_floor"],
         "test_trades": profile["test_trades"],
         "test_wins": profile["test_wins"], "test_losses": profile["test_losses"],
         "test_draws": profile["test_draws"]
@@ -684,6 +697,7 @@ def backtest():
             "sell_wins": profile["sell_wins"], "sell_losses": profile["sell_losses"],
             "sell_trades": profile["sell_trades"], "sell_accuracy": profile["sell_accuracy"],
             "accuracy": profile["test_accuracy"],
+            "test_confidence_floor": profile["test_confidence_floor"],
             "required_accuracy": 90,
             "minimum_test_trades": 20,
             "minimum_score": profile["min_score"],
