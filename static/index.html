@@ -26,7 +26,7 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 <div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам BinoDex без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
-<div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div></div>
+<div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div><div class="metric"><small>ADX 14 · сила тренда</small><b id="adx">—</b></div></div>
 <div class="notice" id="message">Прямое подключение к BinoDex. Дополнительный API-ключ не требуется.</div><div class="notice" id="backtestResult">Историческая проверка: нажмите «ТЕСТ ТОЧНОСТИ».</div><div class="notice" id="massResult">Массовый тест проверяет все доступные инструменты на выбранном таймфрейме. Запускайте его отдельно, чтобы не перегружать источник данных.</div></aside></div>
 <div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках BinoDex.</div>
 </main>
@@ -74,12 +74,12 @@ async function loadData(){
   if(s.status!=='QUALIFIED'){
    $('direction').textContent='НЕТ СИГНАЛА';$('direction').className='direction NEUTRAL';
    $('score').textContent='Требование: ≥90% · тест: '+(s.test_accuracy??'—')+'% · сделок: '+(s.test_trades??0);
-   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent='—';$('ema21').textContent='—';
+   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent='—';$('ema21').textContent='—';$('adx').textContent=s.adx==null?'—':Number(s.adx).toFixed(2)+' / '+(s.minimum_adx??s.strategy?.minimum_adx??'—');
    $('message').textContent=s.message||'Сигнал не прошёл контроль качества 90%. Новая сделка не рекомендуется.';
   }else{
    $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;
    $('score').textContent='Проверенная точность: '+s.test_accuracy+'% · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
-   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;
+   $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;$('adx').textContent=s.adx==null?'—':Number(s.adx).toFixed(2)+' / '+(s.strategy?.minimum_adx??'—');
    $('message').textContent=s.note||'Сигнал прошёл контроль качества 90%.';
   }
   $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥90%';
