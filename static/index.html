@@ -121,8 +121,11 @@ async function runMassBacktest(){
   const safe=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
   const topQualified=qualified.slice(0,10);
   const rows=topQualified.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.trades+' сделок · ДОПУЩЕН</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
-  const bestOther=qualified.length?'<div class="bottom">Показаны только инструменты, прошедшие порог 90%.</div>':'<div class="bottom">Пока ни один инструмент не подтвердил 90% на контрольном отрезке минимум из 20 сделок. Сигналы по ним не допускаются.</div>';
-  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Данных для теста: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div>'+bestOther+'<div class="bottom">Рейтинг отсортирован по фактической тестовой точности; это не гарантия будущих сделок.</div>';
+  const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,5);
+  const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+(r.trades??0)+' сделок · НЕ ДОПУЩЕН</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
+  const failed=marketSymbols.filter(asset=>!results.some(r=>r.symbol===asset.symbol)&&!completedSymbol(results,asset.symbol));
+  const summary=qualified.length?'Показаны только инструменты, прошедшие порог 90%.':'Пока нет инструментов, подтвердивших 90% минимум на 20 тестовых сделках. Эти активы не допускаются к сигналам.';
+  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>';
  }finally{button.disabled=false}
 }
 $('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
