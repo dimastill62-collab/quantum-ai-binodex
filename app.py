@@ -539,7 +539,8 @@ def optimize_strategy(bars, expiry_bars=1):
     if not profiles:
         raise ValueError("Недостаточно 30 сделок выбранного направления на валидационном отрезке.")
 
-    primary = max(profiles.values(), key=lambda x: (
+    eligible = [p for p in profiles.values() if p["qualified"]]
+    primary = max(eligible or list(profiles.values()), key=lambda x: (
         x["validation_confidence_floor"], x["validation_accuracy"], x["validation_trades"]
     ))
     primary = dict(primary)
