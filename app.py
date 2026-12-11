@@ -711,6 +711,68 @@ def signal():
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
+@app.get("/api/backtest/batch")
+def backtest_batch():
+    """Run all supported expiries for one asset after fetching its candle history once."""
+    symbol = request.args.get("symbol", "").strip()
+    tf = request.args.get("tf", "1m")
+    category = request.args.get("category", "").strip() or None
+    if tf not in TIMEFRAMES:
+        return jsonify({"error": "Неподдерживаемый таймфрейм."}), 400
+    if not symbol:
+        return jsonify({"error": "Выберите инструмент."}), 400
+    try:
+        bars = fetch_candles(symbol, tf, 1000, category)
+        seconds = TIMEFRAMES[tf]
+        now = int(time.time())
+        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        results = []
+        for expiry_bars in (1, 2, 3, 5):
+            try:
+                _, profile = optimize_strategy(closed_bars, expiry_bars)
+                results.append({
+                    "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
+                    "wins": profile["test_wins"], "losses": profile["test_losses"],
+                    "draws": profile["test_draws"], "trades": profile["test_trades"],
+                    "buy_wins": profile["buy_wins"], "buy_losses": profile["buy_losses"],
+                    "buy_trades": profile["buy_trades"], "buy_accuracy": profile["buy_accuracy"],
+                    "sell_wins": profile["sell_wins"], "sell_losses": profile["sell_losses"],
+                    "sell_trades": profile["sell_trades"], "sell_accuracy": profile["sell_accuracy"],
+                    "accuracy": profile["test_accuracy"],
+                    "test_confidence_floor": profile["test_confidence_floor"],
+                    "required_accuracy": 90, "minimum_test_trades": 20,
+                    "minimum_score": profile["min_score"],
+                    "selected_direction": profile["selected_direction_label"],
+                    "qualified": profile["qualified"],
+                    "train_accuracy": profile["train_accuracy"],
+                    "validation_accuracy": profile["validation_accuracy"],
+                    "validation_trades": profile["validation_trades"],
+                    "minimum_validation_trades": profile["minimum_validation_trades"],
+                    "validation_confidence_floor": profile["validation_confidence_floor"],
+                    "bars_used": len(closed_bars),
+                    "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
+                                 "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
+                                 "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
+                    "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
+                    "source": "BinoDex direct API"
+                })
+            except ValueError as exc:
+                message = str(exc)
+                results.append({
+                    "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
+                    "skipped": ("Недостаточно 30 сделок" in message or "Недостаточно свечей" in message),
+                    "error": message
+                })
+        return jsonify({"symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars), "results": results})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 422
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else "unknown"
+        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
 @app.get("/api/backtest")
 def backtest():
     symbol = request.args.get("symbol", "").strip()
