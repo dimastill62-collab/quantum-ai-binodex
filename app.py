@@ -579,7 +579,7 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 600, category)
+        bars = fetch_candles(symbol, tf, 1000, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
@@ -609,7 +609,7 @@ def backtest():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 600, category)
+        bars = fetch_candles(symbol, tf, 1000, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
