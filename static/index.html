@@ -93,7 +93,7 @@ async function runBacktest(){
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category);
   const r=await get(url);
-  $('backtestResult').textContent='Walk-forward тест · '+r.symbol+' '+r.timeframe+': '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' без изменения. Тестовая проходимость: '+(r.accuracy===null?'—':r.accuracy+'%')+' · обучающая: '+r.train_accuracy+'% · сделок: '+r.trades+' · параметры EMA '+r.strategy.ema_fast+'/'+r.strategy.ema_slow+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
+  $('backtestResult').textContent='Walk-forward тест · '+r.symbol+' '+r.timeframe+': '+r.wins+' плюсовых / '+r.losses+' отрицательных. Точность: '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · порог: ≥'+r.required_accuracy+'% · статус: '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
