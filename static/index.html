@@ -113,10 +113,11 @@ async function runMassBacktest(){
   }catch(e){return [1,2,3,5].map(expiry=>({symbol:asset.symbol,expiry_bars:expiry,error:String(e.message||e)}))}
  };
  try{
-  for(let i=0;i<tasks.length;i+=4){
-   const completed=await Promise.all(tasks.slice(i,i+4).map(runAsset));
+  const batchSize=6;
+  for(let i=0;i<tasks.length;i+=batchSize){
+   const completed=await Promise.all(tasks.slice(i,i+batchSize).map(runAsset));
    completed.flat().forEach(r=>{if(r.skipped){skipped++;skippedRows.push(r)}else if(r.error){errors++;errorRows.push(r)}else results.push(r)});
-   done=Math.min(i+4,tasks.length);
+   done=Math.min(i+batchSize,tasks.length);
    $('massResult').textContent='Проверено активов '+done+' / '+tasks.length+' · комбинаций: '+(results.length+skipped+errors)+' / '+total+' · пропущено: '+skipped+' · ошибок: '+errors+'. Обрабатываю…';
   }
   const isQualified=r=>r.qualified===true&&r.trades>=20&&r.accuracy!==null&&r.accuracy>=90;
