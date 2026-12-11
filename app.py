@@ -327,6 +327,10 @@ def optimize_strategy(bars):
     fast_periods = (5, 7, 9, 12)
     slow_periods = (18, 21, 26, 34)
     momentum_periods = (3, 5, 8)
+    # Test both the former strict entry threshold and a more frequent,
+    # still directionally aligned threshold. The untouched test segment
+    # decides whether either threshold is actually eligible for live use.
+    score_thresholds = (2, 3)
 
     # Calculate indicators once. The previous implementation recalculated EMA/RSI
     # from every growing history slice for every candidate, making each signal slow.
@@ -339,6 +343,7 @@ def optimize_strategy(bars):
                 continue
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
+              for min_score in score_thresholds:
                 wins = losses = 0
                 warmup = max(slow + 2, momentum_period + 15)
                 for i in range(warmup, split - 1):
@@ -347,7 +352,7 @@ def optimize_strategy(bars):
                     momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
                     rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
                     score = 2 * trend + momentum + rsi_vote
-                    if abs(score) < 3:
+                    if abs(score) < min_score:
                         continue
                     direction = 1 if score > 0 else -1
                     delta = closes[i + 1] - closes[i]
@@ -359,7 +364,9 @@ def optimize_strategy(bars):
                 if resolved >= 12:
                     candidates.append({
                         "fast": fast, "slow": slow, "momentum": momentum_period,
+                        "min_score": min_score,
                         "train_wins": wins, "train_losses": losses,
+                        "train_trades": resolved,
                         "train_accuracy": wins / resolved
                     })
     if not candidates:
@@ -375,7 +382,7 @@ def optimize_strategy(bars):
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
         rsi_vote = 1 if rv is not None and rv >= 55 else (-1 if rv is not None and rv <= 45 else 0)
         score = 2 * trend + momentum + rsi_vote
-        if abs(score) < 3:
+        if abs(score) < best["min_score"]:
             continue
         direction = 1 if score > 0 else -1
         delta = closes[i + 1] - closes[i]
@@ -395,6 +402,8 @@ def optimize_strategy(bars):
         "test_start_index": split,
         "required_accuracy": 90,
         "minimum_test_trades": 20,
+        "minimum_score": best["min_score"],
+        "train_trades": best["train_trades"],
         "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 90)
     })
     return closes, best
@@ -404,11 +413,12 @@ def analyze_direction(bars):
     direction, score, rv, e_fast, e_slow = strategy_direction(
         closes, profile["fast"], profile["slow"], profile["momentum"]
     )
-    if not profile["qualified"] or abs(score) < 3:
+    if not profile["qualified"] or abs(score) < profile["min_score"]:
         return {
             "direction": None, "status": "NO_90_PERCENT_SETUP",
             "message": "Сигнал скрыт: контрольная точность ниже 90%, недостаточно тестовых сделок или текущие условия недостаточно сильные.",
-            "required_accuracy": 90, "test_accuracy": profile["test_accuracy"],
+            "required_accuracy": 90, "minimum_score": profile["min_score"],
+            "test_accuracy": profile["test_accuracy"],
             "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
             "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
@@ -416,6 +426,7 @@ def analyze_direction(bars):
         }
     return {
         "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
+        "minimum_score": profile["min_score"],
         "score": score, "max_score": 4,
         "strength": round(abs(score) / 4 * 100),
         "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
@@ -479,6 +490,7 @@ def backtest():
             "accuracy": profile["test_accuracy"],
             "required_accuracy": 90,
             "minimum_test_trades": 20,
+            "minimum_score": profile["min_score"],
             "qualified": profile["qualified"],
             "train_accuracy": profile["train_accuracy"],
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
