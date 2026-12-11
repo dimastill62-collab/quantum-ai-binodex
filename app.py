@@ -583,51 +583,78 @@ def wilson_lower_bound(wins, total, z=1.96):
 
 def analyze_direction(bars, expiry_bars=1):
     closes, profile = optimize_strategy(bars, expiry_bars)
-    direction, score, rv, e_fast, e_slow = strategy_direction(
-        closes, profile["fast"], profile["slow"], profile["momentum"],
-        profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"],
-        candle_vote(bars[-1]), profile["candle_weight"]
-    )
     current_adx = adx_series(bars, 14)[-1]
-    if (not profile["qualified"] or direction != profile["selected_direction"]
-            or abs(score) < profile["min_score"]
-            or current_adx is None or current_adx < profile["min_adx"]):
+    direction_profiles = profile.get("direction_profiles", {})
+    evaluated = []
+    for side_name, side_profile in direction_profiles.items():
+        direction, score, rv, e_fast, e_slow = strategy_direction(
+            closes, side_profile["fast"], side_profile["slow"], side_profile["momentum"],
+            side_profile["trend_weight"], side_profile["rsi_threshold"],
+            side_profile["rsi_weight"], candle_vote(bars[-1]), side_profile["candle_weight"]
+        )
+        side = 1 if side_name == "BUY" else -1
+        setup = (
+            direction == side and abs(score) >= side_profile["min_score"]
+            and current_adx is not None and current_adx >= side_profile["min_adx"]
+        )
+        evaluated.append((side_profile, side_name, direction, score, rv, e_fast, e_slow, setup))
+
+    qualified_setups = [
+        item for item in evaluated
+        if item[0]["qualified"] and item[7]
+    ]
+    chosen = qualified_setups[0] if qualified_setups else None
+    if chosen:
+        p, side_name, direction, score, rv, e_fast, e_slow, _ = chosen
         return {
-            "direction": None, "status": "NO_90_PERCENT_SETUP",
-            "message": "Сигнал скрыт: контрольная точность ниже 90%, недостаточно тестовых сделок или текущие условия недостаточно сильные.",
-            "required_accuracy": 90, "minimum_score": profile["min_score"],
-            "test_accuracy": profile["test_accuracy"],
-            "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
-            "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
-            "buy_accuracy": profile["buy_accuracy"], "buy_trades": profile["buy_trades"],
-            "sell_accuracy": profile["sell_accuracy"], "sell_trades": profile["sell_trades"],
-            "selected_direction": profile["selected_direction_label"],
+            "direction": side_name, "selected_direction": side_name,
+            "status": "QUALIFIED", "required_accuracy": 90,
+            "minimum_score": p["min_score"], "score": score,
+            "max_score": p["trend_weight"] + 1 + p["rsi_weight"] + p["candle_weight"],
+            "strength": round(abs(score) / (p["trend_weight"] + 1 + p["rsi_weight"] + p["candle_weight"]) * 100),
+            "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
             "adx": round(current_adx, 2) if current_adx is not None else None,
-            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "candle_weight": profile["candle_weight"],
-                        "minimum_adx": profile["min_adx"]}
+            "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
+            "ema_fast": round(e_fast, 8), "ema_slow": round(e_slow, 8),
+            "strategy": {"ema_fast": p["fast"], "ema_slow": p["slow"],
+                         "momentum_period": p["momentum"], "trend_weight": p["trend_weight"],
+                         "rsi_threshold": p["rsi_threshold"], "rsi_weight": p["rsi_weight"],
+                         "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"]},
+            "train_accuracy": p["train_accuracy"],
+            "test_accuracy": p["test_accuracy"],
+            "test_confidence_floor": p["test_confidence_floor"],
+            "test_trades": p["test_trades"], "test_wins": p["test_wins"],
+            "test_losses": p["test_losses"], "test_draws": p["test_draws"],
+            "buy_accuracy": profile["buy_accuracy"], "buy_trades": profile["buy_trades"],
+            "sell_accuracy": profile["sell_accuracy"], "sell_trades": profile["sell_trades"]
         }
+
+    p = profile
+    primary_eval = next((x for x in evaluated if x[1] == p["selected_direction_label"]), None)
+    if primary_eval:
+        _, _, direction, score, rv, e_fast, e_slow, _ = primary_eval
+    else:
+        direction, score, rv, e_fast, e_slow = strategy_direction(
+            closes, p["fast"], p["slow"], p["momentum"], p["trend_weight"],
+            p["rsi_threshold"], p["rsi_weight"], candle_vote(bars[-1]), p["candle_weight"]
+        )
     return {
-        "direction": "BUY" if direction > 0 else "SELL", "selected_direction": profile["selected_direction_label"], "status": "QUALIFIED", "required_accuracy": 90,
-        "minimum_score": profile["min_score"],
-        "score": score, "max_score": profile["trend_weight"] + 1 + profile["rsi_weight"] + profile["candle_weight"],
-        "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"] + profile["candle_weight"]) * 100),
-        "strength_label": "Сильный" if abs(score) >= 3 else "Умеренный",
+        "direction": None, "status": "NO_90_PERCENT_SETUP",
+        "message": "Сигнал скрыт: ни одно из независимо проверенных направлений не прошло порог 90% и 20 сделок либо текущие условия не совпали с подтверждённым профилем.",
+        "required_accuracy": 90, "minimum_score": p["min_score"],
+        "test_accuracy": p["test_accuracy"], "test_trades": p["test_trades"],
+        "test_wins": p["test_wins"], "test_losses": p["test_losses"],
+        "train_accuracy": p["train_accuracy"],
+        "buy_accuracy": p["buy_accuracy"], "buy_trades": p["buy_trades"],
+        "sell_accuracy": p["sell_accuracy"], "sell_trades": p["sell_trades"],
+        "selected_direction": p["selected_direction_label"],
         "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
         "adx": round(current_adx, 2) if current_adx is not None else None,
-        "ema9": round(ema(closes, 9), 8), "ema21": round(ema(closes, 21), 8),
-        "ema_fast": round(e_fast, 8), "ema_slow": round(e_slow, 8),
-        "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
-                     "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"],
-                     "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"],
-                     "candle_weight": profile["candle_weight"],
-                     "minimum_adx": profile["min_adx"]},
-        "train_accuracy": profile["train_accuracy"],
-        "test_accuracy": profile["test_accuracy"],
-        "test_confidence_floor": profile["test_confidence_floor"],
-        "test_trades": profile["test_trades"],
-        "test_wins": profile["test_wins"], "test_losses": profile["test_losses"],
-        "test_draws": profile["test_draws"]
+        "strategy": {"ema_fast": p["fast"], "ema_slow": p["slow"],
+                     "momentum_period": p["momentum"], "trend_weight": p["trend_weight"],
+                     "rsi_threshold": p["rsi_threshold"], "rsi_weight": p["rsi_weight"],
+                     "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"]}
     }
 
 @app.get("/api/signal")
