@@ -144,7 +144,7 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
     candles_by_time = {}
     cursor_ms = start_ms
     pages = 0
-    while cursor_ms < end_ms and pages < 30 and len(candles_by_time) < required:
+    while cursor_ms < end_ms and pages < 60 and len(candles_by_time) < required:
         remaining = required - len(candles_by_time)
         params = {
             "symbol": symbol,
@@ -668,7 +668,7 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 1000, category)
+        bars = fetch_candles(symbol, tf, 1500, category)
         seconds = TIMEFRAMES[tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
