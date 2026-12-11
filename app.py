@@ -121,7 +121,7 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
         if next_cursor <= cursor_ms:
             break
         cursor_ms = next_cursor
-        if len(page) < 30 or last_time * 1000 >= end_ms - source_seconds * 1000:
+        if last_time * 1000 >= end_ms - source_seconds * 1000:
             break
 
     source_candles = [candles_by_time[key] for key in sorted(candles_by_time)]
