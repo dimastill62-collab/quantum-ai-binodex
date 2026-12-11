@@ -441,37 +441,39 @@ def optimize_strategy(bars, expiry_bars=1):
                 continue
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
+                warmup = max(slow + 2, momentum_period + 15, 29)
+                # Calculate indicator state once per EMA/momentum combination.
+                # The same rows are reused across every score/filter candidate.
+                feature_rows = []
+                for i in range(max(warmup, validation_start), test_start - expiry_bars):
+                    rv, adx_value = rsis[i], adxs[i]
+                    if rv is None or adx_value is None:
+                        continue
+                    gap_bps = abs(fast_values[i] - slow_values[i]) / max(abs(closes[i]), 1e-12) * 10000
+                    trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
+                    momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
+                    feature_rows.append((rv, adx_value, gap_bps, trend, momentum, candle_vote(bars[i]), closes[i + expiry_bars] - closes[i]))
+
                 for trend_weight, rsi_threshold, rsi_weight, candle_weight in score_variants:
                     for min_adx in adx_thresholds:
                         for min_gap_bps in min_gap_bps_values:
                             for min_score in score_thresholds:
-                                warmup = max(slow + 2, momentum_period + 15, 29)
                                 for selected_direction in (1, -1):
                                     wins = losses = 0
-                                    for i in range(max(warmup, validation_start), test_start - expiry_bars):
-                                        rv, adx_value = rsis[i], adxs[i]
-                                        if rv is None or adx_value is None or adx_value < min_adx:
+                                    for rv, adx_value, gap_bps, trend, momentum, candle, delta in feature_rows:
+                                        if adx_value < min_adx or gap_bps < min_gap_bps:
                                             continue
-                                        gap_bps = abs(fast_values[i] - slow_values[i]) / max(abs(closes[i]), 1e-12) * 10000
-                                        if gap_bps < min_gap_bps:
-                                            continue
-                                        trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
-                                        momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                                        # Only take continuation setups: EMA trend and momentum must agree
-                                        # with the direction being evaluated, reducing counter-trend entries.
+                                        # Only take continuation setups: EMA trend and momentum must agree.
                                         if trend != selected_direction or momentum != selected_direction:
                                             continue
                                         score = strategy_score(
                                             trend, momentum, rv, trend_weight, rsi_threshold,
-                                            rsi_weight, candle_vote(bars[i]), candle_weight
+                                            rsi_weight, candle, candle_weight
                                         )
                                         if abs(score) < min_score or score == 0:
                                             continue
                                         direction = 1 if score > 0 else -1
-                                        if direction != selected_direction:
-                                            continue
-                                        delta = closes[i + expiry_bars] - closes[i]
-                                        if delta == 0:
+                                        if direction != selected_direction or delta == 0:
                                             continue
                                         if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
                                             wins += 1
