@@ -101,31 +101,34 @@ async function runBacktest(){
 async function runMassBacktest(){
  const tf=$('tf').value,button=$('mass');
  if(!marketSymbols.length)return;
- button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+marketSymbols.length+' · таймфрейм '+tf;
+ const expiries=[1,2,3,5];
+ const tasks=marketSymbols.flatMap(asset=>expiries.map(expiry=>({asset,expiry})));
+ button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+tasks.length+' проверок · '+marketSymbols.length+' активов × 4 экспирации · '+tf;
  const results=[],errorRows=[];let done=0,errors=0;
  try{
-  for(let i=0;i<marketSymbols.length;i+=2){
-   const batch=marketSymbols.slice(i,i+2);
-   const completed=await Promise.all(batch.map(async asset=>{
+  for(let i=0;i<tasks.length;i+=2){
+   const batch=tasks.slice(i,i+2);
+   const completed=await Promise.all(batch.map(async task=>{
     try{
-     const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'')+'&expiry='+encodeURIComponent($('expiry').value);
+     const {asset,expiry}=task;
+     const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'')+'&expiry='+expiry;
      return await getWithRetry(url,2);
-    }catch(e){return {symbol:asset.symbol,error:e.message}}
+    }catch(e){return {symbol:task.asset.symbol,expiry_bars:task.expiry,error:e.message}}
    }));
    completed.forEach(r=>{if(r.error){errors++;errorRows.push(r)}else results.push(r)});
    done+=batch.length;
-   $('massResult').textContent='Массовый тест: '+done+' / '+marketSymbols.length+' инструментов · '+tf+' · ошибок: '+errors+'. Обрабатываю…';
+   $('massResult').textContent='Проверено '+done+' / '+tasks.length+' комбинаций · активов: '+marketSymbols.length+' · экспирации: 1/2/3/5 свечей · ошибок: '+errors+'. Обрабатываю…';
   }
   const isQualified=r=>r.qualified===true&&r.trades>=20&&r.accuracy!==null&&r.accuracy>=90;
   results.sort((a,b)=>Number(isQualified(b))-Number(isQualified(a))||(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0));
   const qualified=results.filter(isQualified);
   const safe=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-  const topQualified=qualified.slice(0,10);
-  const rows=topQualified.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.trades+' сделок · ДОПУЩЕН</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
-  const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,5);
-  const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · выбран '+safe(r.selected_direction??'—')+' · '+(r.trades??0)+' сделок · BUY '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+')</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
-  const summary=qualified.length?'Показаны только инструменты, прошедшие порог 90%.':'Пока нет инструментов, подтвердивших 90% минимум на 20 тестовых сделках. Эти активы не допускаются к сигналам.';
-  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>'+(errorRows.length?'<div class="bottom"><b>Ошибки проверки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+'</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
+  const rows=qualified.slice(0,20).map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · экспирация '+r.expiry_bars+' свеч. · '+r.trades+' сделок · ДОПУЩЕН</span><b>'+r.accuracy+'%</b></div>').join('');
+  const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,10);
+  const nearRows=nearMisses.map(r=>'<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.expiry_bars+' свеч. · '+safe(r.selected_direction??'—')+' · '+(r.trades??0)+' сделок · BUY '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+')</span><b>'+(r.accuracy??'—')+'%</b></div>').join('');
+  const qualifiedAssets=[...new Set(qualified.map(r=>r.symbol))].length;
+  const summary=qualified.length?'Подтверждено вариантов: '+qualified.length+' на '+qualifiedAssets+' активах. Показаны только профили с независимой точностью ≥90% и минимум 20 сделками.':'Ни одна комбинация пока не подтвердила 90% на независимом тесте минимум из 20 сделок. Ни один профиль не допускается к сигналам.';
+  $('massResult').innerHTML='Готово: '+done+' / '+tasks.length+' проверок · '+tf+'. Активов: '+marketSymbols.length+' · комбинаций проверено: '+results.length+' · ошибок: '+errors+'. Прошли ≥90% и ≥20 сделок: '+qualified.length+' профилей ('+qualifiedAssets+' активов).<div class="mass-list">'+(rows||'Нет допущенных профилей')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Лучшие результаты проверки (не допущены к сигналам):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Каждая экспирация тестируется отдельно на закрытых свечах; контрольный отрезок не участвует в подборе параметров.</div>'+(errorRows.length?'<div class="bottom"><b>Ошибки проверки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+' · '+e.expiry_bars+' свеч.</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
  }finally{button.disabled=false}
 }
 $('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('expiry').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
