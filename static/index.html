@@ -11,10 +11,10 @@ header{height:68px;border-bottom:1px solid var(--line);display:flex;align-items:
 .brand{font-weight:900;letter-spacing:2px;font-size:18px}.brand span{color:var(--cyan)}.status{color:var(--muted);font-size:12px}.wrap{max-width:1440px;margin:auto;padding:28px 3vw}
 h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color:var(--cyan);font-style:normal}.sub{color:var(--muted);margin-bottom:24px}
 .grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(280px,.8fr);gap:16px}.panel{background:linear-gradient(145deg,#111e30,#0c1522);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 14px 40px #0003}
-.controls{display:grid;grid-template-columns:minmax(180px,1fr) 150px auto auto;gap:10px;margin-bottom:14px}select,button{background:#0b1523;border:1px solid #2a405a;color:#eaf3ff;padding:12px 13px;border-radius:10px;font-size:14px}button{background:linear-gradient(100deg,#087eaa,#1764bb);border:0;font-weight:800;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+.controls{display:grid;grid-template-columns:minmax(180px,1fr) 145px auto auto auto;gap:10px;margin-bottom:14px}select,button{background:#0b1523;border:1px solid #2a405a;color:#eaf3ff;padding:12px 13px;border-radius:10px;font-size:14px}button{background:linear-gradient(100deg,#087eaa,#1764bb);border:0;font-weight:800;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
 #chart{height:430px;width:100%}.chart-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.muted{color:var(--muted)}.tag{font-size:11px;border:1px solid #29415b;border-radius:20px;padding:5px 9px;color:var(--muted)}
 .signal{text-align:center;padding:20px 10px}.direction{font-size:40px;font-weight:900;letter-spacing:2px;margin:12px}.BUY{color:var(--green)}.SELL{color:var(--red)}.NEUTRAL{color:var(--muted)}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.metric{background:#0a1421;border:1px solid #1d3046;padding:13px;border-radius:10px}.metric small{display:block;color:var(--muted);margin-bottom:6px}.metric b{font-size:18px}
-.notice{padding:12px;border-radius:10px;background:#1a2535;color:#bacce0;line-height:1.5;margin-top:14px}.error{color:#ff9aa8}.bottom{margin-top:16px;color:#8195ad;font-size:12px;line-height:1.6}
+.notice{padding:12px;border-radius:10px;background:#1a2535;color:#bacce0;line-height:1.5;margin-top:14px}.mass-list{margin-top:10px;display:grid;gap:6px}.mass-row{display:flex;justify-content:space-between;gap:12px;padding:7px 9px;border-bottom:1px solid #25384f;font-size:12px}.mass-row b{color:#eaf3ff}.error{color:#ff9aa8}.bottom{margin-top:16px;color:#8195ad;font-size:12px;line-height:1.6}
 @media(max-width:850px){.grid{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}.controls button{grid-column:span 1}#chart{height:340px}}
 </style></head>
 <body>
@@ -22,16 +22,16 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 <main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах BinoDex.</div>
 <div class="grid"><section class="panel">
 <div class="chart-head"><b>График цены</b><span class="tag" id="source">BinoDex · DIRECT API</span></div>
-<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="3s">3 секунды</option><option value="5s">5 секунд</option><option value="10s">10 секунд</option><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button></div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="3s">3 секунды</option><option value="5s">5 секунд</option><option value="10s">10 секунд</option><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ ВСЕХ АКТИВОВ</button></div>
 <div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам BinoDex без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
 <div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div></div>
-<div class="notice" id="message">Прямое подключение к BinoDex. Дополнительный API-ключ не требуется.</div><div class="notice" id="backtestResult">Историческая проверка: нажмите «ТЕСТ ТОЧНОСТИ».</div></aside></div>
+<div class="notice" id="message">Прямое подключение к BinoDex. Дополнительный API-ключ не требуется.</div><div class="notice" id="backtestResult">Историческая проверка: нажмите «ТЕСТ ТОЧНОСТИ».</div><div class="notice" id="massResult">Массовый тест проверяет все доступные инструменты на выбранном таймфрейме. Запускайте его отдельно, чтобы не перегружать источник данных.</div></aside></div>
 <div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках BinoDex.</div>
 </main>
 <script>
-const $=id=>document.getElementById(id);let chart,candleSeries;
+const $=id=>document.getElementById(id);let chart,candleSeries,marketSymbols=[];
 function initChart(){
  if(!window.LightweightCharts)return;
  chart=LightweightCharts.createChart($('chart'),{layout:{background:{color:'#0b1421'},textColor:'#9db0c7'},grid:{vertLines:{color:'#17283b'},horzLines:{color:'#17283b'}},rightPriceScale:{borderColor:'#25384f'},timeScale:{borderColor:'#25384f',timeVisible:true,secondsVisible:true}});
@@ -47,7 +47,7 @@ async function boot(){
  try{
   const s=await get('/api/status');$('conn').textContent=s.connected?'● BinoDex API подключён':'● Нет соединения с BinoDex';$('message').textContent=s.message;
   const data=await get('/api/symbols'),sel=$('asset');sel.innerHTML='';
-  (data.symbols||[]).forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · '+(x.payout??'—')+'%';sel.appendChild(o)});
+  marketSymbols=data.symbols||[];marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · '+(x.payout??'—')+'%';sel.appendChild(o)});
   if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено инструментов: '+data.count+'. Источник: BinoDex.';await loadData()}
   else $('message').textContent='BinoDex не вернул доступных бинарных инструментов.';
  }catch(e){$('conn').textContent='● Источник не подключён';$('message').textContent=e.message;$('message').classList.add('error')}
@@ -77,6 +77,31 @@ async function runBacktest(){
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
-$('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);
+async function runMassBacktest(){
+ const tf=$('tf').value,button=$('mass');
+ if(!marketSymbols.length)return;
+ button.disabled=true;$('massResult').textContent='Массовый тест запущен: 0 из '+marketSymbols.length+' · таймфрейм '+tf;
+ const results=[];let done=0,errors=0;
+ try{
+  for(let i=0;i<marketSymbols.length;i+=2){
+   const batch=marketSymbols.slice(i,i+2);
+   const completed=await Promise.all(batch.map(async asset=>{
+    try{
+     const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'');
+     return await get(url);
+    }catch(e){return {symbol:asset.symbol,error:e.message}}
+   }));
+   completed.forEach(r=>{if(r.error)errors++;else results.push(r)});
+   done+=batch.length;
+   $('massResult').textContent='Массовый тест: '+done+' / '+marketSymbols.length+' инструментов · '+tf+' · ошибок: '+errors+'. Обрабатываю…';
+  }
+  results.sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1));
+  const qualified=results.filter(r=>r.accuracy!==null&&r.accuracy!==undefined&&r.trades>=20&&r.accuracy>=85);
+  const top=results.slice(0,10);
+  const rows=top.map(r=>'<div class="mass-row"><span>'+r.symbol+' · '+r.trades+' сделок</span><b>'+(r.accuracy===null?'—':r.accuracy+'%')+'</b></div>').join('');
+  $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Данных для теста: '+results.length+'. Ошибок: '+errors+'. Результатов ≥85% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет результатов')+'</div><div class="bottom">Это историческая точность на тестовом отрезке, а не гарантия будущих сделок. Сравнение корректно только при достаточном числе сделок.</div>';
+ }finally{button.disabled=false}
+}
+$('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
 initChart();boot();
 </script></body></html>
