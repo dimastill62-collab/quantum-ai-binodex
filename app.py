@@ -565,7 +565,7 @@ def analyze_direction(bars):
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "minimum_adx": profile["min_adx"]}
         }
     return {
-        "direction": "BUY" if direction > 0 else "SELL", "status": "QUALIFIED", "required_accuracy": 90,
+        "direction": "BUY" if direction > 0 else "SELL", "selected_direction": profile["selected_direction_label"], "status": "QUALIFIED", "required_accuracy": 90,
         "minimum_score": profile["min_score"],
         "score": score, "max_score": profile["trend_weight"] + 1 + profile["rsi_weight"],
         "strength": round(abs(score) / (profile["trend_weight"] + 1 + profile["rsi_weight"]) * 100),
@@ -651,7 +651,7 @@ def backtest():
             "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                          "momentum_period": profile["momentum"], "minimum_adx": profile["min_adx"]},
-            "method": "chronological 70/30 split; parameters selected on train only; next closed candle direction",
+            "method": "chronological train/validation/final-test split; direction selected on validation; next closed candle direction",
             "source": "BinoDex direct API"
         })
     except ValueError as exc:
