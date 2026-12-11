@@ -19,11 +19,11 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 </style></head>
 <body>
 <header><div class="brand">QUANTUM <span>AI</span> / BINODEX</div><div class="status" id="conn">Проверка подключения…</div></header>
-<main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Анализ доступных бинарных инструментов по прямым котировкам BinoDex.</div>
+<main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах BinoDex.</div>
 <div class="grid"><section class="panel">
 <div class="chart-head"><b>График цены</b><span class="tag" id="source">BinoDex · DIRECT API</span></div>
-<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="3s">3 секунды · live</option><option value="5s">5 секунд</option><option value="10s">10 секунд</option><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button></div>
-<div id="chart"></div><div class="bottom" id="chartmsg">График строится по прямым данным BinoDex без API-ключа.</div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="3s">3 секунды</option><option value="5s">5 секунд</option><option value="10s">10 секунд</option><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button></div>
+<div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам BinoDex без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
 <div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div></div>
