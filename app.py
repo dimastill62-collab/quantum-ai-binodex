@@ -639,7 +639,9 @@ def walk_forward_validate(bars, expiry_bars=1):
         "SELL": {"wins": 0, "losses": 0, "folds_passed": 0, "fold_results": []}
     }
 
-    fold_specs = ((0.65, 0.75), (0.75, 0.85), (0.85, 0.95))
+    # Keep the final 30% completely untouched for the separate holdout test
+    # performed by optimize_strategy/analyze_direction.
+    fold_specs = ((0.40, 0.50), (0.50, 0.60), (0.60, 0.70))
     for fold_number, (train_fraction, end_fraction) in enumerate(fold_specs, 1):
         train_end = int(len(bars) * train_fraction)
         fold_end = min(int(len(bars) * end_fraction), len(bars))
