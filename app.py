@@ -292,21 +292,34 @@ def rsi(values, period=14):
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
     return 50.0 if avg_gain == 0 and avg_loss == 0 else (100.0 if avg_loss == 0 else (0.0 if avg_gain == 0 else 100 - 100 / (1 + avg_gain / avg_loss)))
 
-def strategy_score(trend, momentum, rv, trend_weight=2, rsi_threshold=55, rsi_weight=1):
+def candle_vote(bar, min_body_ratio=0.25):
+    """Directional vote from a completed candle; ignore doji-like bodies."""
+    spread = float(bar["high"]) - float(bar["low"])
+    body = float(bar["close"]) - float(bar["open"])
+    if spread <= 0 or abs(body) / spread < min_body_ratio:
+        return 0
+    return 1 if body > 0 else -1
+
+
+def strategy_score(trend, momentum, rv, trend_weight=2, rsi_threshold=55,
+                   rsi_weight=1, candle=0, candle_weight=0):
     rsi_vote = 1 if rv is not None and rv > rsi_threshold else (
         -1 if rv is not None and rv < 100 - rsi_threshold else 0
     )
-    return trend_weight * trend + momentum + rsi_weight * rsi_vote
+    return (trend_weight * trend + momentum + rsi_weight * rsi_vote
+            + candle_weight * candle)
 
 
 def strategy_direction(closes, fast, slow, momentum_period,
-                       trend_weight=2, rsi_threshold=55, rsi_weight=1):
+                       trend_weight=2, rsi_threshold=55, rsi_weight=1,
+                       candle=0, candle_weight=0):
     e_fast = ema(closes, fast)
     e_slow = ema(closes, slow)
     trend = 1 if e_fast > e_slow else (-1 if e_fast < e_slow else 0)
     momentum = 1 if closes[-1] > closes[-1 - momentum_period] else (-1 if closes[-1] < closes[-1 - momentum_period] else 0)
     rv = rsi(closes)
-    score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
+    score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold,
+                            rsi_weight, candle, candle_weight)
     return (1 if score > 0 else (-1 if score < 0 else 0)), score, rv, e_fast, e_slow
 
 def ema_series(values, period):
@@ -408,8 +421,10 @@ def optimize_strategy(bars, expiry_bars=1):
     momentum_periods = (3, 5, 8)
     score_thresholds = (1, 2, 3)
     score_variants = (
-        (1, 50, 0), (1, 55, 1), (2, 50, 0), (2, 55, 1),
-        (2, 60, 1), (3, 55, 0), (3, 60, 1), (1, 60, 1)
+        (1, 50, 0, 0), (1, 55, 1, 0), (2, 50, 0, 0), (2, 55, 1, 0),
+        (2, 60, 1, 0), (3, 55, 0, 0), (3, 60, 1, 0), (1, 60, 1, 0),
+        (1, 50, 0, 1), (1, 55, 1, 1), (2, 50, 0, 1), (2, 55, 1, 1),
+        (2, 60, 1, 1), (3, 55, 0, 1), (3, 60, 1, 1), (1, 60, 1, 1)
     )
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
@@ -423,7 +438,7 @@ def optimize_strategy(bars, expiry_bars=1):
                 continue
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
-                for trend_weight, rsi_threshold, rsi_weight in score_variants:
+                for trend_weight, rsi_threshold, rsi_weight, candle_weight in score_variants:
                     for min_adx in (0, 16, 22):
                         for min_score in score_thresholds:
                             warmup = max(slow + 2, momentum_period + 15, 29)
@@ -437,7 +452,10 @@ def optimize_strategy(bars, expiry_bars=1):
                                         continue
                                     trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                                     momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                                    score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
+                                    candle = candle_vote(bars[i])
+                                    score = strategy_score(trend, momentum, rv, trend_weight,
+                                                           rsi_threshold, rsi_weight,
+                                                           candle, candle_weight)
                                     if abs(score) < min_score or score == 0:
                                         continue
                                     direction = 1 if score > 0 else -1
@@ -464,7 +482,8 @@ def optimize_strategy(bars, expiry_bars=1):
                                     "fast": fast, "slow": slow, "momentum": momentum_period,
                                     "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
                                     "rsi_weight": rsi_weight, "min_adx": min_adx,
-                                    "min_score": min_score, "selected_direction": selected_direction,
+                                    "min_score": min_score, "candle_weight": candle_weight,
+                                    "selected_direction": selected_direction,
                                     "validation_wins": wins, "validation_losses": losses,
                                     "validation_trades": resolved,
                                     "validation_accuracy": p,
@@ -491,7 +510,10 @@ def optimize_strategy(bars, expiry_bars=1):
             continue
         trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
         momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
-        score = strategy_score(trend, momentum, rv, best["trend_weight"], best["rsi_threshold"], best["rsi_weight"])
+        candle = candle_vote(bars[i])
+        score = strategy_score(trend, momentum, rv, best["trend_weight"],
+                               best["rsi_threshold"], best["rsi_weight"],
+                               candle, best["candle_weight"])
         if abs(score) < best["min_score"] or score == 0:
             continue
         direction = 1 if score > 0 else -1
@@ -555,7 +577,8 @@ def analyze_direction(bars, expiry_bars=1):
     closes, profile = optimize_strategy(bars, expiry_bars)
     direction, score, rv, e_fast, e_slow = strategy_direction(
         closes, profile["fast"], profile["slow"], profile["momentum"],
-        profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"]
+        profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"],
+        candle_vote(bars[-1]), profile["candle_weight"]
     )
     current_adx = adx_series(bars, 14)[-1]
     if (not profile["qualified"] or direction != profile["selected_direction"]
@@ -573,7 +596,8 @@ def analyze_direction(bars, expiry_bars=1):
             "selected_direction": profile["selected_direction_label"],
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
             "adx": round(current_adx, 2) if current_adx is not None else None,
-            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "minimum_adx": profile["min_adx"]}
+            "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "candle_weight": profile["candle_weight"],
+                        "minimum_adx": profile["min_adx"]}
         }
     return {
         "direction": "BUY" if direction > 0 else "SELL", "selected_direction": profile["selected_direction_label"], "status": "QUALIFIED", "required_accuracy": 90,
@@ -588,6 +612,7 @@ def analyze_direction(bars, expiry_bars=1):
         "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                      "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"],
                      "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"],
+                     "candle_weight": profile["candle_weight"],
                      "minimum_adx": profile["min_adx"]},
         "train_accuracy": profile["train_accuracy"],
         "test_accuracy": profile["test_accuracy"],
@@ -671,7 +696,8 @@ def backtest():
             "validation_confidence_floor": profile["validation_confidence_floor"],
             "bars_used": len(closed_bars),
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
-                         "momentum_period": profile["momentum"], "minimum_adx": profile["min_adx"]},
+                         "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
+                         "minimum_adx": profile["min_adx"]},
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
             "source": "BinoDex direct API"
         })
