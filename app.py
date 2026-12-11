@@ -547,7 +547,8 @@ def analyze_direction(bars):
         profile["trend_weight"], profile["rsi_threshold"], profile["rsi_weight"]
     )
     current_adx = adx_series(bars, 14)[-1]
-    if (not profile["qualified"] or abs(score) < profile["min_score"]
+    if (not profile["qualified"] or direction != profile["selected_direction"]
+            or abs(score) < profile["min_score"]
             or current_adx is None or current_adx < profile["min_adx"]):
         return {
             "direction": None, "status": "NO_90_PERCENT_SETUP",
@@ -556,6 +557,9 @@ def analyze_direction(bars):
             "test_accuracy": profile["test_accuracy"],
             "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
             "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
+            "buy_accuracy": profile["buy_accuracy"], "buy_trades": profile["buy_trades"],
+            "sell_accuracy": profile["sell_accuracy"], "sell_trades": profile["sell_trades"],
+            "selected_direction": profile["selected_direction_label"],
             "price": closes[-1], "rsi": round(rv, 2) if rv is not None else None,
             "adx": round(current_adx, 2) if current_adx is not None else None,
             "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"], "momentum_period": profile["momentum"], "trend_weight": profile["trend_weight"], "rsi_threshold": profile["rsi_threshold"], "rsi_weight": profile["rsi_weight"], "minimum_adx": profile["min_adx"]}
@@ -638,6 +642,7 @@ def backtest():
             "required_accuracy": 90,
             "minimum_test_trades": 20,
             "minimum_score": profile["min_score"],
+            "selected_direction": profile["selected_direction_label"],
             "qualified": profile["qualified"],
             "train_accuracy": profile["train_accuracy"],
             "validation_accuracy": profile["validation_accuracy"],
