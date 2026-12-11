@@ -432,6 +432,7 @@ def optimize_strategy(bars):
         "test_trades": tested,
         "test_accuracy": round(accuracy, 2) if accuracy is not None else None,
         "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
+        "train_accuracy": round(best["validation_accuracy"] * 100, 2),
         "validation_trades": best["validation_trades"],
         "test_start_index": test_start,
         "validation_start_index": validation_start,
