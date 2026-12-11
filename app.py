@@ -429,42 +429,45 @@ def optimize_strategy(bars):
             for momentum_period in momentum_periods:
                 for trend_weight, rsi_threshold, rsi_weight in score_variants:
                     for min_adx in adx_thresholds:
-                      for min_score in score_thresholds:
-                          wins = losses = 0
-                          warmup = max(slow + 2, momentum_period + 15)
-                          for i in range(max(warmup, validation_start), test_start - 1):
-                              rv = rsis[i]
-                              trend = 1 if fast_values[i] >= slow_values[i] else -1
-                              momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
-                              score = strategy_score(
-                                  trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
-                              )
-                              if abs(score) < min_score or score == 0:
-                                  continue
-                              direction = 1 if score > 0 else -1
-                              delta = closes[i + 1] - closes[i]
-                              if delta > 0 and direction > 0 or delta < 0 and direction < 0:
-                                  wins += 1
-                              elif delta != 0:
-                                  losses += 1
-                          resolved = wins + losses
-                          # Avoid selecting profiles that look exceptional on a tiny sample.
-                          if resolved >= 30:
-                              p = wins / resolved
-                              z = 1.96
-                              denom = 1 + z * z / resolved
-                              center = p + z * z / (2 * resolved)
-                              margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
-                              lower_bound = (center - margin) / denom
-                              candidates.append({
-                                  "fast": fast, "slow": slow, "momentum": momentum_period,
-                                  "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
-                                  "rsi_weight": rsi_weight, "min_score": min_score,
-                                  "validation_wins": wins, "validation_losses": losses,
-                                  "validation_trades": resolved,
-                                  "validation_accuracy": p,
-                                  "validation_lower_bound": lower_bound
-                              })
+                        for min_score in score_thresholds:
+                            wins = losses = 0
+                            warmup = max(slow + 2, momentum_period + 15, 29)
+                            for i in range(max(warmup, validation_start), test_start - 1):
+                                rv = rsis[i]
+                                adx_value = adxs[i]
+                                if adx_value is None or adx_value < min_adx:
+                                    continue
+                                trend = 1 if fast_values[i] >= slow_values[i] else -1
+                                momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                                score = strategy_score(
+                                    trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
+                                )
+                                if abs(score) < min_score or score == 0:
+                                    continue
+                                direction = 1 if score > 0 else -1
+                                delta = closes[i + 1] - closes[i]
+                                if delta > 0 and direction > 0 or delta < 0 and direction < 0:
+                                    wins += 1
+                                elif delta != 0:
+                                    losses += 1
+                            resolved = wins + losses
+                            if resolved >= 30:
+                                p = wins / resolved
+                                z = 1.96
+                                denom = 1 + z * z / resolved
+                                center = p + z * z / (2 * resolved)
+                                margin = z * ((p * (1 - p) / resolved + z * z / (4 * resolved * resolved)) ** 0.5)
+                                lower_bound = (center - margin) / denom
+                                candidates.append({
+                                    "fast": fast, "slow": slow, "momentum": momentum_period,
+                                    "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
+                                    "rsi_weight": rsi_weight, "min_adx": min_adx,
+                                    "min_score": min_score,
+                                    "validation_wins": wins, "validation_losses": losses,
+                                    "validation_trades": resolved,
+                                    "validation_accuracy": p,
+                                    "validation_lower_bound": lower_bound
+                                })
 
     if not candidates:
         raise ValueError("Недостаточно 30 сделок на валидационном отрезке для надёжного выбора стратегии.")
