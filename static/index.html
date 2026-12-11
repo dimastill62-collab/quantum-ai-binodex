@@ -22,7 +22,7 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 <main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах BinoDex.</div>
 <div class="grid"><section class="panel">
 <div class="chart-head"><b>График цены</b><span class="tag" id="source">BinoDex · DIRECT API</span></div>
-<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ ВСЕХ АКТИВОВ</button></div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><select id="expiry" aria-label="Экспирация"><option value="1">Экспирация: 1 свеча</option><option value="2">Экспирация: 2 свечи</option><option value="3">Экспирация: 3 свечи</option><option value="5">Экспирация: 5 свечей</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ ВСЕХ АКТИВОВ</button></div>
 <div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам BinoDex без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
@@ -42,7 +42,7 @@ async function get(url){const r=await fetch(url);const j=await r.json();if(!r.ok
 async function getWithRetry(url,attempts=2){let last;for(let n=0;n<attempts;n++){try{return await get(url)}catch(e){last=e;if(n+1<attempts)await new Promise(resolve=>setTimeout(resolve,900*(n+1)))}}throw last}
 function queryFor(symbol,tf,limit){
  const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
- return '/api/'+(limit?'candles':'signal')+'?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+(limit?'&limit='+limit:'');
+ return '/api/'+(limit?'candles':'signal')+'?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+(limit?'&limit='+limit:'')+'&expiry='+encodeURIComponent($('expiry').value);
 }
 async function boot(){
  const sel=$('asset');
@@ -92,9 +92,9 @@ async function runBacktest(){
  const b=$('backtest');b.disabled=true;$('backtestResult').textContent='Проверяю сигналы на закрытых исторических свечах BinoDex…';
  try{
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
-  const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category);
+  const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+'&expiry='+encodeURIComponent($('expiry').value);
   const r=await get(url);
-  $('backtestResult').textContent='Walk-forward · '+r.symbol+' '+r.timeframe+' · свечей: '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок (нижняя граница 95%: '+r.validation_confidence_floor+'%). Независимый тест: '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' ничьих · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · BUY: '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL: '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+') · порог: ≥'+r.required_accuracy+'% и ≥20 сделок · '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
+  $('backtestResult').textContent='Walk-forward · '+r.symbol+' '+r.timeframe+' · экспирация: '+r.expiry_bars+' свеч. · свечей: '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок (нижняя граница 95%: '+r.validation_confidence_floor+'%). Независимый тест: '+r.wins+' плюсовых / '+r.losses+' отрицательных / '+r.draws+' ничьих · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок: '+r.trades+' · BUY: '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL: '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+') · порог: ≥'+r.required_accuracy+'% и ≥20 сделок · '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'. Тестовый отрезок не участвовал в подборе параметров; будущий результат не гарантирован.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
@@ -108,7 +108,7 @@ async function runMassBacktest(){
    const batch=marketSymbols.slice(i,i+2);
    const completed=await Promise.all(batch.map(async asset=>{
     try{
-     const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'');
+     const url='/api/backtest?symbol='+encodeURIComponent(asset.symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(asset.category||'')+'&expiry='+encodeURIComponent($('expiry').value);
      return await getWithRetry(url,2);
     }catch(e){return {symbol:asset.symbol,error:e.message}}
    }));
@@ -128,6 +128,6 @@ async function runMassBacktest(){
   $('massResult').innerHTML='Готово: '+done+' / '+marketSymbols.length+' · '+tf+'. Успешно проверено: '+results.length+'. Ошибок: '+errors+'. Инструментов, прошедших ≥90% при ≥20 сделках: '+qualified.length+'.<div class="mass-list">'+(rows||'Нет допущенных инструментов')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Ближайшие к порогу (только диагностика, не сигналы):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Рейтинг основан на контрольном отрезке; прошлый результат не гарантирует будущий.</div>'+(errorRows.length?'<div class="bottom"><b>Ошибки проверки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+'</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
  }finally{button.disabled=false}
 }
-$('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
+$('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('expiry').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
 initChart();boot();
 </script></body></html>
