@@ -601,10 +601,131 @@ def wilson_lower_bound(wins, total, z=1.96):
     return max(0.0, (center - margin) / denom)
 
 
+
+WALK_FORWARD_CACHE = {}
+
+
+def walk_forward_validate(bars, expiry_bars=1):
+    """Three expanding-window, strictly forward tests; every fold must clear 90%."""
+    if len(bars) < 400:
+        return {
+            side: {"wins": 0, "losses": 0, "trades": 0, "accuracy": None,
+                   "folds_passed": 0, "folds_total": 3, "qualified": False,
+                   "fold_results": []}
+            for side in ("BUY", "SELL")
+        }
+
+    cache_key = (len(bars), bars[0]["time"], bars[-1]["time"],
+                 bars[-1]["close"], expiry_bars)
+    cached = WALK_FORWARD_CACHE.get(cache_key)
+    now_mono = time.monotonic()
+    if cached and now_mono - cached[0] < 300:
+        return cached[1]
+
+    closes = [float(x["close"]) for x in bars]
+    emas = {p: ema_series(closes, p) for p in (5, 9, 12, 18, 26, 34)}
+    rsis = rsi_series(closes)
+    adxs = adx_series(bars, 14)
+    totals = {
+        "BUY": {"wins": 0, "losses": 0, "folds_passed": 0, "fold_results": []},
+        "SELL": {"wins": 0, "losses": 0, "folds_passed": 0, "fold_results": []}
+    }
+
+    fold_specs = ((0.65, 0.75), (0.75, 0.85), (0.85, 0.95))
+    for fold_number, (train_fraction, end_fraction) in enumerate(fold_specs, 1):
+        train_end = int(len(bars) * train_fraction)
+        fold_end = min(int(len(bars) * end_fraction), len(bars))
+        try:
+            _, trained_profile = optimize_strategy(bars[:train_end], expiry_bars)
+            trained_sides = trained_profile.get("direction_profiles", {})
+        except ValueError:
+            trained_sides = {}
+
+        for side_name in ("BUY", "SELL"):
+            profile = trained_sides.get(side_name)
+            wins = losses = 0
+            if profile:
+                side = 1 if side_name == "BUY" else -1
+                fast_values = emas[profile["fast"]]
+                slow_values = emas[profile["slow"]]
+                for i in range(train_end, max(train_end, fold_end - expiry_bars)):
+                    rv, adx_value = rsis[i], adxs[i]
+                    if rv is None or adx_value is None or adx_value < profile["min_adx"]:
+                        continue
+                    gap_bps = abs(fast_values[i] - slow_values[i]) / max(abs(closes[i]), 1e-12) * 10000
+                    if gap_bps < profile["min_gap_bps"]:
+                        continue
+                    trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
+                    momentum = 1 if closes[i] > closes[i - profile["momentum"]] else (-1 if closes[i] < closes[i - profile["momentum"]] else 0)
+                    if trend != side or momentum != side:
+                        continue
+                    score = strategy_score(
+                        trend, momentum, rv, profile["trend_weight"],
+                        profile["rsi_threshold"], profile["rsi_weight"],
+                        candle_vote(bars[i]), profile["candle_weight"]
+                    )
+                    if abs(score) < profile["min_score"] or score == 0:
+                        continue
+                    direction = 1 if score > 0 else -1
+                    if direction != side:
+                        continue
+                    delta = closes[i + expiry_bars] - closes[i]
+                    if delta == 0:
+                        continue
+                    if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                        wins += 1
+                    else:
+                        losses += 1
+
+            trades = wins + losses
+            accuracy = wins / trades * 100 if trades else None
+            fold_passed = bool(trades >= 5 and accuracy is not None and accuracy >= 90)
+            item = totals[side_name]
+            item["wins"] += wins
+            item["losses"] += losses
+            item["folds_passed"] += int(fold_passed)
+            item["fold_results"].append({
+                "fold": fold_number, "trades": trades,
+                "wins": wins, "losses": losses,
+                "accuracy": round(accuracy, 2) if accuracy is not None else None,
+                "passed": fold_passed
+            })
+
+    results = {}
+    for side_name, item in totals.items():
+        trades = item["wins"] + item["losses"]
+        accuracy = item["wins"] / trades * 100 if trades else None
+        item.update({
+            "trades": trades,
+            "accuracy": round(accuracy, 2) if accuracy is not None else None,
+            "confidence_floor": round(wilson_lower_bound(item["wins"], trades) * 100, 2) if trades else None,
+            "folds_total": 3,
+            "qualified": bool(
+                trades >= 20 and accuracy is not None and accuracy >= 90
+                and item["folds_passed"] == 3
+            )
+        })
+        results[side_name] = item
+
+    if len(WALK_FORWARD_CACHE) > 500:
+        WALK_FORWARD_CACHE.clear()
+    WALK_FORWARD_CACHE[cache_key] = (now_mono, results)
+    return results
+
+
 def analyze_direction(bars, expiry_bars=1):
     closes, profile = optimize_strategy(bars, expiry_bars)
     current_adx = adx_series(bars, 14)[-1]
     direction_profiles = profile.get("direction_profiles", {})
+    walk_forward = walk_forward_validate(bars, expiry_bars)
+    for side_name, side_profile in direction_profiles.items():
+        wf = walk_forward.get(side_name, {})
+        side_profile["walk_forward_accuracy"] = wf.get("accuracy")
+        side_profile["walk_forward_trades"] = wf.get("trades", 0)
+        side_profile["walk_forward_folds_passed"] = wf.get("folds_passed", 0)
+        side_profile["walk_forward_folds_total"] = wf.get("folds_total", 3)
+        side_profile["walk_forward_fold_results"] = wf.get("fold_results", [])
+        side_profile["qualified"] = bool(side_profile["qualified"] and wf.get("qualified"))
     evaluated = []
     for side_name, side_profile in direction_profiles.items():
         direction, score, rv, e_fast, e_slow = strategy_direction(
@@ -650,6 +771,11 @@ def analyze_direction(bars, expiry_bars=1):
             "test_confidence_floor": p["test_confidence_floor"],
             "test_trades": p["test_trades"], "test_wins": p["test_wins"],
             "test_losses": p["test_losses"], "test_draws": p["test_draws"],
+            "walk_forward_accuracy": p.get("walk_forward_accuracy"),
+            "walk_forward_trades": p.get("walk_forward_trades", 0),
+            "walk_forward_folds_passed": p.get("walk_forward_folds_passed", 0),
+            "walk_forward_folds_total": p.get("walk_forward_folds_total", 3),
+            "walk_forward_fold_results": p.get("walk_forward_fold_results", []),
             "buy_accuracy": profile["buy_accuracy"], "buy_trades": profile["buy_trades"],
             "sell_accuracy": profile["sell_accuracy"], "sell_trades": profile["sell_trades"]
         }
@@ -743,6 +869,9 @@ def backtest_batch():
         for expiry_bars in (1, 2, 3, 5):
             try:
                 _, profile = optimize_strategy(closed_bars, expiry_bars)
+                wf_results = walk_forward_validate(closed_bars, expiry_bars)
+                selected_wf = wf_results.get(profile["selected_direction_label"], {})
+                profile["qualified"] = bool(profile["qualified"] and selected_wf.get("qualified"))
                 results.append({
                     "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
                     "wins": profile["test_wins"], "losses": profile["test_losses"],
@@ -757,6 +886,11 @@ def backtest_batch():
                     "minimum_score": profile["min_score"],
                     "selected_direction": profile["selected_direction_label"],
                     "qualified": profile["qualified"],
+                    "walk_forward_accuracy": selected_wf.get("accuracy"),
+                    "walk_forward_trades": selected_wf.get("trades", 0),
+                    "walk_forward_folds_passed": selected_wf.get("folds_passed", 0),
+                    "walk_forward_folds_total": selected_wf.get("folds_total", 3),
+                    "walk_forward_fold_results": selected_wf.get("fold_results", []),
                     "train_accuracy": profile["train_accuracy"],
                     "validation_accuracy": profile["validation_accuracy"],
                     "validation_trades": profile["validation_trades"],
@@ -812,6 +946,9 @@ def backtest():
         except ValueError:
             return jsonify({"error": "Некорректная экспирация."}), 400
         _, profile = optimize_strategy(closed_bars, expiry_bars)
+        wf_results = walk_forward_validate(closed_bars, expiry_bars)
+        selected_wf = wf_results.get(profile["selected_direction_label"], {})
+        profile["qualified"] = bool(profile["qualified"] and selected_wf.get("qualified"))
         return jsonify({
             "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
             "wins": profile["test_wins"], "losses": profile["test_losses"],
@@ -827,6 +964,11 @@ def backtest():
             "minimum_score": profile["min_score"],
             "selected_direction": profile["selected_direction_label"],
             "qualified": profile["qualified"],
+            "walk_forward_accuracy": selected_wf.get("accuracy"),
+            "walk_forward_trades": selected_wf.get("trades", 0),
+            "walk_forward_folds_passed": selected_wf.get("folds_passed", 0),
+            "walk_forward_folds_total": selected_wf.get("folds_total", 3),
+            "walk_forward_fold_results": selected_wf.get("fold_results", []),
             "train_accuracy": profile["train_accuracy"],
             "validation_accuracy": profile["validation_accuracy"],
             "validation_trades": profile["validation_trades"],
