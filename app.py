@@ -340,7 +340,7 @@ def optimize_strategy(bars):
             fast_values, slow_values = emas[fast], emas[slow]
             for momentum_period in momentum_periods:
                 wins = losses = 0
-                warmup = max(slow + 1, momentum_period, 14)
+                warmup = max(slow + 2, momentum_period + 15)
                 for i in range(warmup, split - 1):
                     rv = rsis[i]
                     trend = 1 if fast_values[i] >= slow_values[i] else -1
@@ -366,7 +366,7 @@ def optimize_strategy(bars):
     best = max(candidates, key=lambda x: (x["train_accuracy"], x["train_wins"] + x["train_losses"]))
     fast_values, slow_values = emas[best["fast"]], emas[best["slow"]]
     wins = losses = draws = 0
-    warmup = max(best["slow"] + 1, best["momentum"], 14, split - 1)
+    warmup = max(best["slow"] + 2, best["momentum"] + 15, split - 1)
     for i in range(warmup, len(closes) - 1):
         rv = rsis[i]
         trend = 1 if fast_values[i] >= slow_values[i] else -1
