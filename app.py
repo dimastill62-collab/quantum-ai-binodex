@@ -427,7 +427,8 @@ def optimize_strategy(bars, expiry_bars=1):
         for tw, rt, rw in base_score_variants
         for cw in (0, 1)
     )
-    adx_thresholds = (0, 20)
+    adx_thresholds = (18, 24)
+    min_gap_bps_values = (0.0, 3.0)
 
     emas = {p: ema_series(closes, p) for p in set(fast_periods + slow_periods)}
     rsis = rsi_series(closes)
@@ -442,46 +443,47 @@ def optimize_strategy(bars, expiry_bars=1):
             for momentum_period in momentum_periods:
                 for trend_weight, rsi_threshold, rsi_weight, candle_weight in score_variants:
                     for min_adx in adx_thresholds:
-                        for min_score in score_thresholds:
-                            warmup = max(slow + 2, momentum_period + 15, 29)
-                            for selected_direction in (1, -1):
-                                wins = losses = 0
-                                for i in range(max(warmup, validation_start), test_start - expiry_bars):
-                                    rv, adx_value = rsis[i], adxs[i]
-                                    if rv is None or adx_value is None or adx_value < min_adx:
+                        for min_gap_bps in min_gap_bps_values:
+                            for min_score in score_thresholds:
+                                warmup = max(slow + 2, momentum_period + 15, 29)
+                                for selected_direction in (1, -1):
+                                    wins = losses = 0
+                                    for i in range(max(warmup, validation_start), test_start - expiry_bars):
+                                        rv, adx_value = rsis[i], adxs[i]
+                                        if rv is None or adx_value is None or adx_value < min_adx:
+                                            continue
+                                        trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
+                                        momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
+                                        score = strategy_score(
+                                            trend, momentum, rv, trend_weight, rsi_threshold,
+                                            rsi_weight, candle_vote(bars[i]), candle_weight
+                                        )
+                                        if abs(score) < min_score or score == 0:
+                                            continue
+                                        direction = 1 if score > 0 else -1
+                                        if direction != selected_direction:
+                                            continue
+                                        delta = closes[i + expiry_bars] - closes[i]
+                                        if delta == 0:
+                                            continue
+                                        if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
+                                            wins += 1
+                                        else:
+                                            losses += 1
+                                    trades = wins + losses
+                                    if trades < 30:
                                         continue
-                                    trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
-                                    momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                                    score = strategy_score(
-                                        trend, momentum, rv, trend_weight, rsi_threshold,
-                                        rsi_weight, candle_vote(bars[i]), candle_weight
-                                    )
-                                    if abs(score) < min_score or score == 0:
-                                        continue
-                                    direction = 1 if score > 0 else -1
-                                    if direction != selected_direction:
-                                        continue
-                                    delta = closes[i + expiry_bars] - closes[i]
-                                    if delta == 0:
-                                        continue
-                                    if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
-                                        wins += 1
-                                    else:
-                                        losses += 1
-                                trades = wins + losses
-                                if trades < 30:
-                                    continue
-                                p = wins / trades
-                                candidates[selected_direction].append({
-                                    "fast": fast, "slow": slow, "momentum": momentum_period,
-                                    "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
-                                    "rsi_weight": rsi_weight, "min_adx": min_adx,
-                                    "min_score": min_score, "candle_weight": candle_weight,
-                                    "selected_direction": selected_direction,
-                                    "validation_wins": wins, "validation_losses": losses,
-                                    "validation_trades": trades, "validation_accuracy": p,
-                                    "validation_lower_bound": wilson_lower_bound(wins, trades)
-                                })
+                                    p = wins / trades
+                                    candidates[selected_direction].append({
+                                        "fast": fast, "slow": slow, "momentum": momentum_period,
+                                        "trend_weight": trend_weight, "rsi_threshold": rsi_threshold,
+                                        "rsi_weight": rsi_weight, "min_adx": min_adx,
+                                        "min_score": min_score, "min_gap_bps": min_gap_bps, "candle_weight": candle_weight,
+                                        "selected_direction": selected_direction,
+                                        "validation_wins": wins, "validation_losses": losses,
+                                        "validation_trades": trades, "validation_accuracy": p,
+                                        "validation_lower_bound": wilson_lower_bound(wins, trades)
+                                    })
 
     profiles = {}
     for selected_direction in (1, -1):
@@ -497,6 +499,9 @@ def optimize_strategy(bars, expiry_bars=1):
         for i in range(test_start, len(closes) - expiry_bars):
             rv, adx_value = rsis[i], adxs[i]
             if rv is None or adx_value is None or adx_value < best["min_adx"]:
+                continue
+            gap_bps = abs(emas[best["fast"]][i] - emas[best["slow"]][i]) / max(abs(closes[i]), 1e-12) * 10000
+            if gap_bps < best["min_gap_bps"]:
                 continue
             trend = 1 if emas[best["fast"]][i] > emas[best["slow"]][i] else (-1 if emas[best["fast"]][i] < emas[best["slow"]][i] else 0)
             momentum = 1 if closes[i] > closes[i - best["momentum"]] else (-1 if closes[i] < closes[i - best["momentum"]] else 0)
@@ -597,6 +602,7 @@ def analyze_direction(bars, expiry_bars=1):
         setup = (
             direction == side and abs(score) >= side_profile["min_score"]
             and current_adx is not None and current_adx >= side_profile["min_adx"]
+            and abs(e_fast - e_slow) / max(abs(closes[-1]), 1e-12) * 10000 >= side_profile["min_gap_bps"]
         )
         evaluated.append((side_profile, side_name, direction, score, rv, e_fast, e_slow, setup))
 
