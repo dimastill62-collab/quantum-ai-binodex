@@ -44,13 +44,24 @@ function queryFor(symbol,tf,limit){
  return '/api/'+(limit?'candles':'signal')+'?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+(limit?'&limit='+limit:'');
 }
 async function boot(){
+ const sel=$('asset');
  try{
-  const s=await get('/api/status');$('conn').textContent=s.connected?'● BinoDex API подключён':'● Нет соединения с BinoDex';$('message').textContent=s.message;
-  const data=await get('/api/symbols'),sel=$('asset');sel.innerHTML='';
-  marketSymbols=data.symbols||[];marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · '+(x.payout??'—')+'%';sel.appendChild(o)});
+  $('conn').textContent='● Подключаю BinoDex…';
+  const data=await get('/api/bootstrap');
+  $('conn').textContent='● BinoDex API подключён';
+  $('message').textContent=data.message;
+  sel.innerHTML='';
+  marketSymbols=data.symbols||[];
+  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · '+(x.payout??'—')+'%';sel.appendChild(o)});
   if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено инструментов: '+data.count+'. Источник: BinoDex.';await loadData()}
-  else $('message').textContent='BinoDex не вернул доступных бинарных инструментов.';
- }catch(e){$('conn').textContent='● Источник не подключён';$('message').textContent=e.message;$('message').classList.add('error')}
+  else {sel.innerHTML='<option value="">Нет доступных бинарных инструментов</option>';$('message').textContent='BinoDex подключён, но не вернул доступных бинарных инструментов.'}
+ }catch(e){
+  sel.innerHTML='<option value="">Ошибка загрузки списка активов</option>';
+  $('conn').textContent='● Источник не подключён';
+  $('message').textContent='Не удалось загрузить каталог BinoDex: '+e.message;
+  $('message').classList.add('error');
+  $('chartmsg').textContent='Проверьте доступность API BinoDex и обновите страницу.';
+ }
 }
 async function loadData(){
  const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
