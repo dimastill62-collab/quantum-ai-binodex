@@ -290,11 +290,11 @@ def rsi(values, period=14):
     for i in range(period, len(gains)):
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-    return 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    return 50.0 if avg_gain == 0 and avg_loss == 0 else (100.0 if avg_loss == 0 else (0.0 if avg_gain == 0 else 100 - 100 / (1 + avg_gain / avg_loss)))
 
 def strategy_score(trend, momentum, rv, trend_weight=2, rsi_threshold=55, rsi_weight=1):
-    rsi_vote = 1 if rv is not None and rv >= rsi_threshold else (
-        -1 if rv is not None and rv <= 100 - rsi_threshold else 0
+    rsi_vote = 1 if rv is not None and rv > rsi_threshold else (
+        -1 if rv is not None and rv < 100 - rsi_threshold else 0
     )
     return trend_weight * trend + momentum + rsi_weight * rsi_vote
 
@@ -303,8 +303,8 @@ def strategy_direction(closes, fast, slow, momentum_period,
                        trend_weight=2, rsi_threshold=55, rsi_weight=1):
     e_fast = ema(closes, fast)
     e_slow = ema(closes, slow)
-    trend = 1 if e_fast >= e_slow else -1
-    momentum = 1 if closes[-1] >= closes[-1 - momentum_period] else -1
+    trend = 1 if e_fast > e_slow else (-1 if e_fast < e_slow else 0)
+    momentum = 1 if closes[-1] > closes[-1 - momentum_period] else (-1 if closes[-1] < closes[-1 - momentum_period] else 0)
     rv = rsi(closes)
     score = strategy_score(trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight)
     return (1 if score > 0 else -1), score, rv, e_fast, e_slow
@@ -336,11 +336,11 @@ def rsi_series(values, period=14):
         losses[i] = max(-change, 0.0)
     avg_gain = sum(gains[1:period + 1]) / period
     avg_loss = sum(losses[1:period + 1]) / period
-    result[period] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    result[period] = 50.0 if avg_gain == 0 and avg_loss == 0 else (100.0 if avg_loss == 0 else (0.0 if avg_gain == 0 else 100 - 100 / (1 + avg_gain / avg_loss)))
     for i in range(period + 1, len(values)):
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-        result[i] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+        result[i] = 50.0 if avg_gain == 0 and avg_loss == 0 else (100.0 if avg_loss == 0 else (0.0 if avg_gain == 0 else 100 - 100 / (1 + avg_gain / avg_loss)))
     return result
 
 
@@ -437,8 +437,8 @@ def optimize_strategy(bars):
                                 adx_value = adxs[i]
                                 if adx_value is None or adx_value < min_adx:
                                     continue
-                                trend = 1 if fast_values[i] >= slow_values[i] else -1
-                                momentum = 1 if closes[i] >= closes[i - momentum_period] else -1
+                                trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
+                                momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
                                 score = strategy_score(
                                     trend, momentum, rv, trend_weight, rsi_threshold, rsi_weight
                                 )
@@ -491,7 +491,7 @@ def optimize_strategy(bars):
         adx_value = adxs[i]
         if adx_value is None or adx_value < best["min_adx"]:
             continue
-        trend = 1 if fast_values[i] >= slow_values[i] else -1
+        trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
         momentum = 1 if closes[i] >= closes[i - best["momentum"]] else -1
         score = strategy_score(
             trend, momentum, rv, best["trend_weight"],
