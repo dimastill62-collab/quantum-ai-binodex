@@ -404,10 +404,10 @@ def analyze_direction(bars):
     direction, score, rv, e_fast, e_slow = strategy_direction(
         closes, profile["fast"], profile["slow"], profile["momentum"]
     )
-    if not profile["qualified"]:
+    if not profile["qualified"] or abs(score) < 3:
         return {
             "direction": None, "status": "NO_90_PERCENT_SETUP",
-            "message": "Сигнал скрыт: контрольная точность ниже 90% или недостаточно тестовых сделок.",
+            "message": "Сигнал скрыт: контрольная точность ниже 90%, недостаточно тестовых сделок или текущие условия недостаточно сильные.",
             "required_accuracy": 90, "test_accuracy": profile["test_accuracy"],
             "test_trades": profile["test_trades"], "test_wins": profile["test_wins"],
             "test_losses": profile["test_losses"], "train_accuracy": profile["train_accuracy"],
