@@ -608,7 +608,10 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
             "minimum_adx": best["min_adx"],
             "selected_direction_label": "BUY" if selected_direction > 0 else "SELL",
-            "qualified": bool(tested >= 20 and accuracy is not None and accuracy >= 80)
+            "qualified": bool(
+                tested >= 20 and accuracy is not None and accuracy >= 80
+                and wilson_lower_bound(wins, tested) * 100 >= 80
+            )
         })
         profiles[selected_direction] = best
 
@@ -781,6 +784,7 @@ def walk_forward_validate(bars, expiry_bars=1):
             "folds_total": 3,
             "qualified": bool(
                 trades >= 20 and accuracy is not None and accuracy >= 80
+                and wilson_lower_bound(item["wins"], trades) * 100 >= 80
                 and item["folds_passed"] == 3
             )
         })
