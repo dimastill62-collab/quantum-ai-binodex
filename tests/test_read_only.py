@@ -238,12 +238,14 @@ class CatalogCacheTests(unittest.TestCase):
     def test_catalog_cache_returns_copies(self):
         app_module.CATALOG_CACHE.update({
             "at": app_module.time.monotonic(),
-            "rows": [{"id": 7, "code": "OTC_TEST"}]
+            "rows": [{"id": 7, "code": "OTC_TEST", "profitability": {"binary": {"enabled": True}}}]
         })
         first = app_module.get_pairs()
         first[0]["name"] = "mutated"
+        first[0]["profitability"]["binary"]["enabled"] = False
         second = app_module.get_pairs()
         self.assertNotIn("name", second[0])
+        self.assertIs(second[0]["profitability"]["binary"]["enabled"], True)
 
 
 class ResponseSecurityHeaderTests(unittest.TestCase):
