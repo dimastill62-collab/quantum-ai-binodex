@@ -132,3 +132,13 @@ New unit tests cover malformed catalog rows and invalid payout values. Both GitH
 ## Backtest metric-label correction (2026-12-12)
 
 The previous response exposed the validation hit rate a second time as `train_accuracy`. That label was misleading: the initial chronological segment is used to seed indicators, while parameter candidates are evaluated on the validation segment and then measured on the later untouched holdout. The API now returns `train_accuracy: null` (no training hit rate is computed) and reports the warmup, validation, and test bar counts separately. The signal explanation and batch method label now describe these segments accurately. This changes reporting only; the 80% qualification and minimum-trade gates are unchanged.
+
+
+## API hardening follow-up (2026-12-12)
+
+- The public asset catalog is cached for 15 seconds per worker to reduce duplicate upstream catalog requests during page startup and status polling. Cached rows are copied before returning so callers cannot mutate the shared cache.
+- Responses include basic browser security headers: MIME sniffing protection, clickjacking protection, a restrictive referrer policy, and disabled camera/microphone/location permissions.
+- /api/* responses are marked Cache-Control: no-store so browsers and intermediary caches do not retain operational API responses.
+- Candle history limits are validated explicitly (30–1000). Invalid, fractional, zero, negative, and out-of-range values return HTTP 400 instead of being silently clamped.
+- Unit tests cover catalog TTL reuse and copy isolation, response headers, no-store behavior, and strict candle-limit validation.
+- These changes do not add trading routes or enable order execution.
