@@ -109,11 +109,17 @@ def compact_rows(payload):
                 continue
             stamp = row.get("time", row.get("timestamp"))
             if isinstance(stamp, str):
-                stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+                parsed_time = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                if parsed_time.tzinfo is None:
+                    from datetime import timezone
+                    parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+                stamp = parsed_time.timestamp()
             else:
                 stamp = float(stamp)
                 if stamp > 100000000000:
                     stamp /= 1000
+            if not math.isfinite(stamp) or stamp <= 0:
+                continue
             candle = {
                 "time": int(stamp), "open": float(row["open"]),
                 "high": float(row["high"]), "low": float(row["low"]),
