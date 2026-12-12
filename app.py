@@ -1,3 +1,6 @@
+import hashlib
+import math
+from copy import deepcopy
 import os
 import time
 import requests
@@ -39,12 +42,25 @@ def binarium_get(path, params=None, timeout=25):
         raise RuntimeError(str(payload.get("error")))
     return payload
 
+CATALOG_CACHE_TTL = 15
+CATALOG_CACHE = {"at": 0.0, "rows": None}
+
+
 def get_pairs():
+    """Cache the public asset catalog briefly to avoid duplicate upstream calls."""
+    # Deep copies isolate nested provider dictionaries from accidental mutation.
+    now = time.monotonic()
+    cached_rows = CATALOG_CACHE.get("rows")
+    if cached_rows is not None and now - CATALOG_CACHE.get("at", 0.0) < CATALOG_CACHE_TTL:
+        return deepcopy(cached_rows)
+
     payload = binarium_get("/assets", params={"pagination[limit]": 250, "pagination[offset]": 0})
     rows = payload.get("data", []) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         raise RuntimeError("Неизвестный формат каталога Binarium /assets.")
-    return rows
+    CATALOG_CACHE["at"] = now
+    CATALOG_CACHE["rows"] = deepcopy(rows)
+    return deepcopy(rows)
 
 def flag_is_true(value, default=False):
     if value is None:
@@ -53,31 +69,86 @@ def flag_is_true(value, default=False):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
 
+def mode_enabled(pair, mode):
+    profitability = pair.get("profitability")
+    if not isinstance(profitability, dict):
+        return False
+    mode_data = profitability.get(mode)
+    return isinstance(mode_data, dict) and flag_is_true(mode_data.get("enabled"))
+
+
+def payout_percent(value):
+    try:
+        payout = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return round(payout * 100) if math.isfinite(payout) else 0
+
+
 def available_binary_pairs():
     pairs = get_pairs()
     # The scanner is deliberately OTC-only. Asset enabled means the instrument
     # is listed by Binarium; mode-specific availability is exposed separately.
-    available = [
-        p for p in pairs
-        if p.get("code", "").startswith("OTC_")
-        and flag_is_true(p.get("enabled"))
-        and p.get("id") is not None
-        and (
-            flag_is_true((p.get("profitability") or {}).get("binary", {}).get("enabled"))
-            or flag_is_true((p.get("profitability") or {}).get("turbo", {}).get("enabled"))
-        )
-    ]
-    available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
+    available = []
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        try:
+            asset_id = int(pair.get("id"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            asset_id > 0
+            and str(pair.get("code") or "").startswith("OTC_")
+            and flag_is_true(pair.get("enabled"))
+            and (mode_enabled(pair, "binary") or mode_enabled(pair, "turbo"))
+        ):
+            available.append(pair)
+    available.sort(key=lambda pair: (str(pair.get("name") or ""), int(pair["id"])))
     return pairs, available
+
+
+def availability_counts(available):
+    """Count binary and turbo availability separately; an asset may support both."""
+    binary_count = 0
+    turbo_count = 0
+    for pair in available:
+        binary_count += int(mode_enabled(pair, "binary"))
+        turbo_count += int(mode_enabled(pair, "turbo"))
+    return {
+        "otc_assets": len(available),
+        "binary_pairs": binary_count,
+        "turbo_pairs": turbo_count
+    }
+
+
+class InvalidOTCSymbol(ValueError):
+    """Raised when an analysis request targets an invalid or unavailable OTC asset."""
+
+
+def validate_otc_symbol(symbol):
+    """Require a currently listed, enabled OTC instrument before querying candles."""
+    try:
+        asset_id = int(symbol)
+    except (TypeError, ValueError, OverflowError):
+        raise InvalidOTCSymbol("Некорректный ID инструмента Binarium.")
+    _pairs, available = available_binary_pairs()
+    if not any(int(pair["id"]) == asset_id for pair in available):
+        raise InvalidOTCSymbol("Инструмент отсутствует в доступном OTC-каталоге Binarium.")
+    return str(asset_id)
+
 
 def public_symbol_rows(available):
     rows = []
     for p in available:
-        profitability = p.get("profitability") or {}
-        binary = profitability.get("binary") or {}
-        turbo = profitability.get("turbo") or {}
-        binary_enabled = flag_is_true(binary.get("enabled"))
-        turbo_enabled = flag_is_true(turbo.get("enabled"))
+        profitability = p.get("profitability")
+        profitability = profitability if isinstance(profitability, dict) else {}
+        binary = profitability.get("binary")
+        turbo = profitability.get("turbo")
+        binary = binary if isinstance(binary, dict) else {}
+        turbo = turbo if isinstance(turbo, dict) else {}
+        binary_enabled = mode_enabled(p, "binary")
+        turbo_enabled = mode_enabled(p, "turbo")
         selected_mode = "binary" if binary_enabled else ("turbo" if turbo_enabled else None)
         selected_profitability = binary if selected_mode == "binary" else turbo
         current_payout = selected_profitability.get("current") if selected_profitability else None
@@ -88,7 +159,7 @@ def public_symbol_rows(available):
             "category": str(p.get("category") or ""),
             "isOTC": True,
             "mode": selected_mode,
-            "payout": round(float(current_payout or 0) * 100),
+            "payout": payout_percent(current_payout),
             "binary_enabled": binary_enabled,
             "turbo_enabled": turbo_enabled,
             "code": p.get("code", "")
@@ -107,16 +178,30 @@ def compact_rows(payload):
                 continue
             stamp = row.get("time", row.get("timestamp"))
             if isinstance(stamp, str):
-                stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+                parsed_time = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                if parsed_time.tzinfo is None:
+                    from datetime import timezone
+                    parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+                stamp = parsed_time.timestamp()
             else:
                 stamp = float(stamp)
                 if stamp > 100000000000:
                     stamp /= 1000
-            result.append({
+            if not math.isfinite(stamp) or stamp <= 0:
+                continue
+            candle = {
                 "time": int(stamp), "open": float(row["open"]),
                 "high": float(row["high"]), "low": float(row["low"]),
                 "close": float(row["close"])
-            })
+            }
+            prices = (candle["open"], candle["high"], candle["low"], candle["close"])
+            if not all(math.isfinite(value) for value in prices):
+                continue
+            if (candle["high"] < candle["low"]
+                    or candle["high"] < max(candle["open"], candle["close"])
+                    or candle["low"] > min(candle["open"], candle["close"])):
+                continue
+            result.append(candle)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     result.sort(key=lambda candle: candle["time"])
@@ -140,6 +225,15 @@ def aggregate_candles(candles, target_seconds):
             bar["low"] = min(bar["low"], candle["low"])
             bar["close"] = candle["close"]
     return [grouped[key] for key in sorted(grouped)]
+
+
+def closed_candles(bars, timeframe, now=None):
+    """Exclude the still-forming candle consistently from every analysis path."""
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("Неподдерживаемый таймфрейм для фильтрации свечей.")
+    current_epoch = int(time.time()) if now is None else int(now)
+    seconds = TIMEFRAMES[timeframe]
+    return [bar for bar in bars if int(bar["time"]) + seconds <= current_epoch]
 
 
 CANDLE_CACHE = {}
@@ -225,6 +319,17 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
         raise last_detail_error
     return [], timeframe
 
+@app.after_request
+def add_response_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 @app.get("/")
 def index():
     return send_from_directory("static", "index.html")
@@ -241,8 +346,7 @@ def bootstrap():
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
-            "otc_assets": len(available),
-            "binary_pairs": len(available),
+            **availability_counts(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
             "source": "Binarium direct API",
@@ -257,7 +361,12 @@ def status():
     result = {
         "service": "QUANTUM AI Binarium",
         "provider": "Binarium direct API",
-        "key_required": False
+        "key_required": False,
+        "execution": {
+            "enabled": False,
+            "mode": "read_only",
+            "reason": "Order placement is not implemented. DEMO-only execution remains disabled until wallet/account selection and authenticated request behavior are verified."
+        }
     }
     try:
         pairs, available = available_binary_pairs()
@@ -265,8 +374,8 @@ def status():
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
-            "binary_pairs": len(available),
-            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
+            **availability_counts(available),
+            "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
         })
     except Exception as exc:
         result.update({"connected": False, "venue_access": False, "message": str(exc)})
@@ -280,6 +389,7 @@ def symbols():
         return jsonify({
             "symbols": public_symbol_rows(available),
             "count": len(available),
+            **availability_counts(available),
             "source": "Binarium direct API"
         })
     except Exception as exc:
@@ -291,12 +401,13 @@ def candles():
     tf = request.args.get("tf", "1m")
     category = request.args.get("category", "").strip() or None
     try:
-        limit = min(max(int(request.args.get("limit", 300)), 30), 1000)
-    except ValueError:
-        return jsonify({"error": "Некорректный limit."}), 400
+        limit = parse_candle_limit(request.args.get("limit", "300"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     if not symbol:
         return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, limit, category)
         if not bars:
             return jsonify({"error": "Binarium не вернул свечи для этого инструмента и таймфрейма."}), 502
@@ -446,6 +557,16 @@ def adx_series(bars, period=14):
             current = (current * (period - 1) + dx_values[i]) / period
             result[i] = current
     return result
+
+
+def backtest_segment_metadata(total_bars, validation_start, test_start):
+    """Describe the chronological segments without inventing a training score."""
+    return {
+        "train_accuracy": None,
+        "warmup_bars": validation_start,
+        "validation_bars": test_start - validation_start,
+        "test_bars": total_bars - test_start
+    }
 
 
 def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
@@ -644,7 +765,8 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "test_confidence_floor": round(wilson_lower_bound(wins, tested) * 100, 2) if tested else None,
             "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
             "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
-            "train_accuracy": round(best["validation_accuracy"] * 100, 2),
+            # The initial segment seeds indicators only; no training hit rate is computed.
+            **backtest_segment_metadata(len(closes), validation_start, test_start),
             "minimum_validation_trades": minimum_validation_trades,
             "required_accuracy": 80, "minimum_test_trades": 20,
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
@@ -692,6 +814,19 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     })
     return closes, primary
 
+def candle_snapshot_signature(bars):
+    """Fingerprint every closed OHLC candle for safe result-cache invalidation."""
+    digest = hashlib.blake2b(digest_size=16)
+    for bar in bars:
+        row = (
+            int(bar["time"]), float(bar["open"]), float(bar["high"]),
+            float(bar["low"]), float(bar["close"])
+        )
+        digest.update(repr(row).encode("ascii"))
+        digest.update(b"\\n")
+    return digest.hexdigest()
+
+
 def wilson_lower_bound(wins, total, z=1.96):
     """95% Wilson lower confidence bound for a measured hit rate."""
     if total <= 0:
@@ -723,8 +858,7 @@ def walk_forward_validate(bars, expiry_bars=1):
             for side in ("BUY", "SELL")
         }
 
-    cache_key = (len(bars), bars[0]["time"], bars[-1]["time"],
-                 bars[-1]["close"], expiry_bars)
+    cache_key = (len(bars), candle_snapshot_signature(bars), expiry_bars)
     cached = WALK_FORWARD_CACHE.get(cache_key)
     now_mono = time.monotonic()
     if cached and now_mono - cached[0] < 300:
@@ -963,6 +1097,28 @@ def analyze_direction(bars, expiry_bars=1):
                      "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"], "minimum_ema_gap_bps": p["min_gap_bps"]}
     }
 
+def parse_expiry(value):
+    """Accept only explicit supported expiry lengths; never silently clamp user input."""
+    try:
+        expiry = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректная экспирация.")
+    if not 1 <= expiry <= 5:
+        raise ValueError("Экспирация должна быть от 1 до 5 свечей.")
+    return expiry
+
+
+def parse_candle_limit(value):
+    """Accept only explicit candle limits supported by the public endpoint."""
+    try:
+        limit = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректное количество свечей.")
+    if not 30 <= limit <= 1000:
+        raise ValueError("Количество свечей должно быть от 30 до 1000.")
+    return limit
+
+
 @app.get("/api/signal")
 def signal():
     symbol = request.args.get("symbol", "").strip()
@@ -973,23 +1129,24 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        expiry_bars = parse_expiry(request.args.get("expiry", "1"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
-        seconds = TIMEFRAMES[actual_tf]
-        now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        try:
-            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
-        except ValueError:
-            return jsonify({"error": "Некорректная экспирация."}), 400
+        closed_bars = closed_candles(bars, actual_tf)
         analysis = analyze_direction(closed_bars, expiry_bars)
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
             "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "bars_used": len(closed_bars),
             "source": "Binarium direct API",
-            "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
+            "note": "Начальный участок используется для прогрева индикаторов; параметры выбираются на отдельном валидационном участке, затем проверяются на более позднем тестовом участке и walk-forward. Историческая точность не гарантирует будущий результат.",
             "candles": closed_bars
         })
         return jsonify(analysis)
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
@@ -1075,14 +1232,14 @@ def backtest_batch():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        closed_bars = closed_candles(bars, actual_tf, now)
         snapshot = (
             symbol, actual_tf, category, len(closed_bars),
-            closed_bars[-1]["time"] if closed_bars else None,
-            closed_bars[-1]["close"] if closed_bars else None
+            candle_snapshot_signature(closed_bars)
         )
         cached = BATCH_BACKTEST_CACHE.get(snapshot)
         if cached and now - cached[0] < seconds:
@@ -1114,6 +1271,9 @@ def backtest_batch():
                     "walk_forward_folds_total": selected_wf.get("folds_total", 3),
                     "walk_forward_fold_results": selected_wf.get("fold_results", []),
                     "train_accuracy": profile["train_accuracy"],
+                    "warmup_bars": profile["warmup_bars"],
+                    "validation_bars": profile["validation_bars"],
+                    "test_bars": profile["test_bars"],
                     "validation_accuracy": profile["validation_accuracy"],
                     "validation_trades": profile["validation_trades"],
                     "minimum_validation_trades": profile["minimum_validation_trades"],
@@ -1122,7 +1282,7 @@ def backtest_batch():
                     "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                                  "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                                  "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
-                    "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
+                    "method": "chronological warmup/validation/final-test: warmup seeds indicators only and has no reported training accuracy; parameters are selected on validation; final test is later and untouched; close-to-close direction after expiry bars",
                     "source": "Binarium direct API"
                 })
             except ValueError as exc:
@@ -1140,6 +1300,8 @@ def backtest_batch():
                 if value[0] < cutoff:
                     BATCH_BACKTEST_CACHE.pop(key, None)
         return jsonify(payload)
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
@@ -1161,14 +1323,15 @@ def backtest():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        expiry_bars = parse_expiry(request.args.get("expiry", "1"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        try:
-            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
-        except ValueError:
-            return jsonify({"error": "Некорректная экспирация."}), 400
+        closed_bars = closed_candles(bars, actual_tf, now)
         _, profile = optimize_strategy(closed_bars, expiry_bars)
         wf_results = walk_forward_validate(closed_bars, expiry_bars)
         profile = select_validated_direction(profile, wf_results)
@@ -1205,6 +1368,8 @@ def backtest():
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
             "source": "Binarium direct API"
         })
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:

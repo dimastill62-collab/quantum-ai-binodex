@@ -27,3 +27,8 @@ python app.py
 ```
 
 Open http://localhost:10000.
+
+
+## Deployment
+
+See [the Render deployment checklist](docs/RENDER_DEPLOYMENT_CHECKLIST.md). The app remains read-only; merging and deploying require explicit release approval.
