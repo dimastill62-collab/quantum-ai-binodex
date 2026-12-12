@@ -52,6 +52,10 @@ def available_binary_pairs():
         if p.get("code", "").startswith("OTC_")
         and flag_is_true(p.get("enabled"))
         and p.get("id") is not None
+        and (
+            flag_is_true((p.get("profitability") or {}).get("binary", {}).get("enabled"))
+            or flag_is_true((p.get("profitability") or {}).get("turbo", {}).get("enabled"))
+        )
     ]
     available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
     return pairs, available
