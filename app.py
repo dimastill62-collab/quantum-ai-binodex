@@ -122,6 +122,18 @@ def availability_counts(available):
     }
 
 
+def validate_otc_symbol(symbol):
+    """Require a currently listed, enabled OTC instrument before querying candles."""
+    try:
+        asset_id = int(symbol)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректный ID инструмента Binarium.")
+    _pairs, available = available_binary_pairs()
+    if not any(int(pair["id"]) == asset_id for pair in available):
+        raise ValueError("Инструмент отсутствует в доступном OTC-каталоге Binarium.")
+    return str(asset_id)
+
+
 def public_symbol_rows(available):
     rows = []
     for p in available:
@@ -391,6 +403,7 @@ def candles():
     if not symbol:
         return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, limit, category)
         if not bars:
             return jsonify({"error": "Binarium не вернул свечи для этого инструмента и таймфрейма."}), 502
@@ -1116,6 +1129,9 @@ def signal():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
+        symbol = validate_otc_symbol(symbol)
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         closed_bars = closed_candles(bars, actual_tf)
         analysis = analyze_direction(closed_bars, expiry_bars)
