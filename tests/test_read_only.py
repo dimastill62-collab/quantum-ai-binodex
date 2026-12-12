@@ -107,5 +107,24 @@ class CandleNormalizationTests(unittest.TestCase):
         )
 
 
+    def test_compact_rows_treats_naive_iso_timestamps_as_utc(self):
+        payload = {"data": [
+            {"time": "2026-12-12T12:00:00", "open": 1, "high": 2, "low": 0.5, "close": 1.5}
+        ]}
+        self.assertEqual(
+            app_module.compact_rows(payload)[0]["time"],
+            1797076800
+        )
+
+    def test_compact_rows_discards_invalid_timestamps(self):
+        payload = {"data": [
+            {"time": 0, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": -1, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": float("nan"), "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+        ]}
+        self.assertEqual([bar["time"] for bar in app_module.compact_rows(payload)], [100])
+
+
 if __name__ == "__main__":
     unittest.main()
