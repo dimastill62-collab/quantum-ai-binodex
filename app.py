@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import time
 import requests
@@ -113,11 +114,19 @@ def compact_rows(payload):
                 stamp = float(stamp)
                 if stamp > 100000000000:
                     stamp /= 1000
-            result.append({
+            candle = {
                 "time": int(stamp), "open": float(row["open"]),
                 "high": float(row["high"]), "low": float(row["low"]),
                 "close": float(row["close"])
-            })
+            }
+            prices = (candle["open"], candle["high"], candle["low"], candle["close"])
+            if not all(math.isfinite(value) for value in prices):
+                continue
+            if (candle["high"] < candle["low"]
+                    or candle["high"] < max(candle["open"], candle["close"])
+                    or candle["low"] > min(candle["open"], candle["close"])):
+                continue
+            result.append(candle)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     result.sort(key=lambda candle: candle["time"])
