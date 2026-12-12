@@ -120,3 +120,10 @@ The official Binarium Client Agreement identifies the two user-authorized order 
 - https://binarium.com/main/client-agreement
 
 This is contractual/user-facing terminology only. It does not specify the RPC `kind` enum, protobuf/JSON serialization, wallet selector, or server-side account-routing behavior. Therefore it must not be used as a substitute for capturing and validating the actual DEMO request. The execution gate remains closed.
+
+
+## Catalog response hardening (2026-12-12)
+
+The public OTC catalog parser now skips malformed/non-object rows, rejects missing or non-numeric/non-positive asset IDs, and safely checks the nested profitability structure before treating an instrument as binary- or turbo-enabled. Payout conversion now returns zero for invalid, NaN, or infinite values instead of allowing a malformed catalog field to break the entire symbols/bootstrap response.
+
+New unit tests cover malformed catalog rows and invalid payout values. Both GitHub Actions runs for commit `c2b955adc8537ea72d3caf53a8af188290146441` completed successfully, including the full unittest command.
