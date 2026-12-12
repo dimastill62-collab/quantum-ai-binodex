@@ -174,6 +174,10 @@ class CandleNormalizationTests(unittest.TestCase):
 
 
 class ExpiryInputTests(unittest.TestCase):
+    def setUp(self):
+        app_module.app.config.update(TESTING=True)
+        self.client = app_module.app.test_client()
+
     def test_expiry_parser_accepts_only_supported_integer_range(self):
         for value in ("1", "2", "3", "4", "5"):
             with self.subTest(value=value):
