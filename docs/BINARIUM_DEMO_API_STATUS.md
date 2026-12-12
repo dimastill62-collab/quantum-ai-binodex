@@ -86,3 +86,12 @@ Sources:
 - https://binarium.com/main/faq?c=terminology
 
 This confirms the user-facing concepts, but it does not document the authenticated RPC enum values, selected-wallet binding, or server-side account-routing contract. In particular, Call/Put must not be copied into the API kind field without observing the actual serialized request. The DEMO-only execution gate therefore remains unchanged.
+
+
+## Repository validation and current implementation audit (2026-12-12)
+
+The GitHub Actions run for commit `bd257357cb58b2e093b9bbec1aa76975e29c1f19` completed successfully. The `unit-tests` job completed dependency installation and `python -m unittest discover -s tests -v` with a successful conclusion.
+
+A follow-up review of the Flask application confirms that its exposed API surface consists of read-only endpoints for bootstrap/status, symbols, candles, signals, and backtests. The app has no registered order-submission route. The browser terminal calls those analysis endpoints and displays an explicit disabled-execution banner.
+
+The next investigation target is still the platform-owned frontend bundle, not this Flask app: trace the wallet selection action/getter, the complete `shouldOpenDemoOnStart` implementation, the demo queue publisher, and the `BuyOption` serializer. Until those are located and the server-side account binding is independently established, there is no reliable basis for adding order submission.
