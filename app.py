@@ -374,9 +374,9 @@ def candles():
     tf = request.args.get("tf", "1m")
     category = request.args.get("category", "").strip() or None
     try:
-        limit = min(max(int(request.args.get("limit", 300)), 30), 1000)
-    except ValueError:
-        return jsonify({"error": "Некорректный limit."}), 400
+        limit = parse_candle_limit(request.args.get("limit", "300"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     if not symbol:
         return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
     try:
@@ -1078,6 +1078,17 @@ def parse_expiry(value):
     if not 1 <= expiry <= 5:
         raise ValueError("Экспирация должна быть от 1 до 5 свечей.")
     return expiry
+
+
+def parse_candle_limit(value):
+    """Accept only explicit candle limits supported by the public endpoint."""
+    try:
+        limit = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректное количество свечей.")
+    if not 30 <= limit <= 1000:
+        raise ValueError("Количество свечей должно быть от 30 до 1000.")
+    return limit
 
 
 @app.get("/api/signal")
