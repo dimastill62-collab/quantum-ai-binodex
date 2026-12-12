@@ -74,16 +74,16 @@ async function loadData(){
   candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей BinoDex · таймфрейм '+tf;
   if(s.status!=='QUALIFIED'){
    $('direction').textContent='НЕТ СИГНАЛА';$('direction').className='direction NEUTRAL';
-   $('score').textContent='Требование: ≥90% · тест: '+(s.test_accuracy??'—')+'% · сделок: '+(s.test_trades??0);
+   $('score').textContent='Требование: ≥80% · тест: '+(s.test_accuracy??'—')+'% · сделок: '+(s.test_trades??0);
    $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent='—';$('ema21').textContent='—';$('adx').textContent=s.adx==null?'—':Number(s.adx).toFixed(2)+' / '+(s.minimum_adx??s.strategy?.minimum_adx??'—');
-   $('message').textContent=s.message||'Сигнал не прошёл контроль качества 90%. Новая сделка не рекомендуется.';
+   $('message').textContent=s.message||'Сигнал не прошёл контроль качества 80%. Новая сделка не рекомендуется.';
   }else{
    $('direction').textContent=s.direction;$('direction').className='direction '+s.direction;
    $('score').textContent='Проверенная точность: '+s.test_accuracy+'% · '+s.test_trades+' сделок · профиль EMA '+s.strategy.ema_fast+'/'+s.strategy.ema_slow+' · свечей: '+s.bars_used;
    $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;$('adx').textContent=s.adx==null?'—':Number(s.adx).toFixed(2)+' / '+(s.strategy?.minimum_adx??'—');
-   $('message').textContent=s.note||'Сигнал прошёл контроль качества 90%.';
+   $('message').textContent=s.note||'Сигнал прошёл контроль качества 80%.';
   }
-  $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥90%';
+  $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥80%';
  }catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.';$('direction').textContent='НЕТ ДАННЫХ';$('direction').className='direction NEUTRAL';$('score').textContent='Сигнал не рассчитан'}
  finally{$('load').disabled=false}
 }
@@ -95,7 +95,7 @@ async function runBacktest(){
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+'&expiry='+encodeURIComponent($('expiry').value);
   const r=await get(url);
   const folds=(r.walk_forward_fold_results||[]).map(x=>'окно '+x.fold+': '+(x.accuracy??'—')+'% ('+x.trades+' сделок)').join(' · ');
-  $('backtestResult').textContent='Проверка: '+r.symbol+' '+r.timeframe+' · экспирация '+r.expiry_bars+' свеч. · свечей '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок. Независимый тест: '+r.wins+'W / '+r.losses+'L / '+r.draws+'D · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок '+r.trades+'. Walk-forward: '+(r.walk_forward_accuracy??'—')+'% / '+(r.walk_forward_trades??0)+' сделок · прошли окна '+(r.walk_forward_folds_passed??0)+'/'+(r.walk_forward_folds_total??3)+' ('+folds+'). BUY: '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL: '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+'). Условие допуска: ≥90%, ≥20 сделок и все 3 окна walk-forward ≥90% при ≥5 сделках в каждом. Итог: '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'.';
+  $('backtestResult').textContent='Проверка: '+r.symbol+' '+r.timeframe+' · экспирация '+r.expiry_bars+' свеч. · свечей '+r.bars_used+'. Валидация: '+r.validation_accuracy+'% / '+r.validation_trades+' сделок. Независимый тест: '+r.wins+'W / '+r.losses+'L / '+r.draws+'D · '+(r.accuracy===null?'—':r.accuracy+'%')+' · сделок '+r.trades+'. Walk-forward: '+(r.walk_forward_accuracy??'—')+'% / '+(r.walk_forward_trades??0)+' сделок · прошли окна '+(r.walk_forward_folds_passed??0)+'/'+(r.walk_forward_folds_total??3)+' ('+folds+'). BUY: '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL: '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+'). Условие допуска: ≥80%, ≥20 сделок и все 3 окна walk-forward ≥80% при ≥5 сделках в каждом. Итог: '+(r.qualified?'ДОПУЩЕН':'НЕ ДОПУЩЕН')+'.';
  }catch(e){$('backtestResult').textContent='Тест не выполнен: '+e.message}
  finally{b.disabled=false}
 }
@@ -121,7 +121,7 @@ async function runMassBacktest(){
    done=Math.min(i+batchSize,tasks.length);
    $('massResult').textContent='Проверено активов '+done+' / '+tasks.length+' · комбинаций: '+(results.length+skipped+errors)+' / '+total+' · пропущено: '+skipped+' · ошибок: '+errors+'. Обрабатываю…';
   }
-  const isQualified=r=>r.qualified===true&&r.trades>=20&&r.accuracy!==null&&r.accuracy>=90;
+  const isQualified=r=>r.qualified===true&&r.trades>=20&&r.accuracy!==null&&r.accuracy >=80;
   results.sort((a,b)=>Number(isQualified(b))-Number(isQualified(a))||(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0));
   const qualified=results.filter(isQualified);
   const safe=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -129,8 +129,8 @@ async function runMassBacktest(){
   const nearMisses=results.filter(r=>!isQualified(r)&&r.accuracy!==null&&Number.isFinite(Number(r.accuracy))).sort((a,b)=>(b.accuracy??-1)-(a.accuracy??-1)||(b.trades??0)-(a.trades??0)).slice(0,10);
   const nearRows=nearMisses.map(r=>{const folds=(r.walk_forward_fold_results||[]).map(x=>'О'+x.fold+' '+(x.accuracy??'—')+'% / '+x.trades+' сделок'+(x.passed?' ✓':' ✕')).join(' · ');return '<div class="mass-row"><span>'+safe(r.symbol)+' · '+r.expiry_bars+' свеч. · '+safe(r.selected_direction??'—')+' · '+(r.trades??0)+' сделок · WF '+(r.walk_forward_accuracy??'—')+'% ('+(r.walk_forward_folds_passed??0)+'/3 окон) · BUY '+(r.buy_accuracy??'—')+'% ('+(r.buy_trades??0)+') · SELL '+(r.sell_accuracy??'—')+'% ('+(r.sell_trades??0)+') · WF по окнам: '+safe(folds||'нет данных')+'</span><b>'+(r.accuracy??'—')+'%</b></div>'}).join('');
   const qualifiedAssets=[...new Set(qualified.map(r=>r.symbol))].length;
-  const summary=qualified.length?'Подтверждено вариантов: '+qualified.length+' на '+qualifiedAssets+' активах. Показаны только профили с независимой точностью ≥90% и минимум 20 сделками.':'Ни одна комбинация пока не подтвердила 90% на независимом тесте минимум из 20 сделок. Ни один профиль не допускается к сигналам.';
-  $('massResult').innerHTML='Готово: '+(results.length+skipped+errors)+' / '+total+' проверок · '+tf+'. Активов: '+tasks.length+' · успешно проверено: '+results.length+' · пропущено из-за недостатка истории/сделок: '+skipped+' · технических ошибок: '+errors+'. Прошли ≥90% и ≥20 сделок: '+qualified.length+' профилей ('+qualifiedAssets+' активов).<div class="mass-list">'+(rows||'Нет допущенных профилей')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Лучшие результаты проверки (не допущены к сигналам):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Каждая экспирация тестируется отдельно на закрытых свечах; контрольный отрезок не участвует в подборе параметров.</div>'+(skippedRows.length?'<div class="bottom"><b>Пропущено из-за недостатка истории (первые 12):</b></div><div class="mass-list">'+skippedRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+' · '+e.expiry_bars+' свеч.</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'')+(errorRows.length?'<div class="bottom"><b>Технические ошибки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+' · '+e.expiry_bars+' свеч.</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
+  const summary=qualified.length?'Подтверждено вариантов: '+qualified.length+' на '+qualifiedAssets+' активах. Показаны только профили с независимой точностью ≥80% и минимум 20 сделками.':'Ни одна комбинация пока не подтвердила 80% на независимом тесте минимум из 20 сделок. Ни один профиль не допускается к сигналам.';
+  $('massResult').innerHTML='Готово: '+(results.length+skipped+errors)+' / '+total+' проверок · '+tf+'. Активов: '+tasks.length+' · успешно проверено: '+results.length+' · пропущено из-за недостатка истории/сделок: '+skipped+' · технических ошибок: '+errors+'. Прошли ≥80% и ≥20 сделок: '+qualified.length+' профилей ('+qualifiedAssets+' активов).<div class="mass-list">'+(rows||'Нет допущенных профилей')+'</div><div class="bottom">'+summary+'</div>'+(nearRows?'<div class="bottom"><b>Лучшие результаты проверки (не допущены к сигналам):</b></div><div class="mass-list">'+nearRows+'</div>':'')+'<div class="bottom">Каждая экспирация тестируется отдельно на закрытых свечах; контрольный отрезок не участвует в подборе параметров.</div>'+(skippedRows.length?'<div class="bottom"><b>Пропущено из-за недостатка истории (первые 12):</b></div><div class="mass-list">'+skippedRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+' · '+e.expiry_bars+' свеч.</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'')+(errorRows.length?'<div class="bottom"><b>Технические ошибки (первые 12):</b></div><div class="mass-list">'+errorRows.slice(0,12).map(e=>'<div class="mass-row"><span>'+safe(e.symbol)+' · '+e.expiry_bars+' свеч.</span><b>'+safe(e.error)+'</b></div>').join('')+'</div>':'');
  }finally{button.disabled=false}
 }
 $('load').addEventListener('click',loadData);$('backtest').addEventListener('click',runBacktest);$('asset').addEventListener('change',loadData);$('tf').addEventListener('change',loadData);$('expiry').addEventListener('change',loadData);$('mass').addEventListener('click',runMassBacktest);
