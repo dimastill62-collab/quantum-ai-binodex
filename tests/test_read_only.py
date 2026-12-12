@@ -41,6 +41,15 @@ class ReadOnlyExecutionTests(unittest.TestCase):
         self.assertNotIn("/api/execute", paths)
         self.assertNotIn("/rpc/v1.Trading.BuyOption", paths)
 
+    def test_api_routes_are_read_only(self):
+        for rule in app_module.app.url_map.iter_rules():
+            if rule.rule.startswith("/api/"):
+                unsafe_methods = set(rule.methods or ()) - {"GET", "HEAD", "OPTIONS"}
+                self.assertFalse(
+                    unsafe_methods,
+                    f"API route {rule.rule} exposes write methods: {sorted(unsafe_methods)}"
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
