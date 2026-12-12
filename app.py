@@ -4,35 +4,37 @@ import requests
 from flask import Flask, jsonify, request, send_from_directory
 
 app = Flask(__name__, static_folder="static")
-BINODEX_API = "https://api.binodex.app"
+BINARIUM_API = "https://api.binarium.com/api/v1"
 TIMEFRAMES = {
-    "15s": 15, "30s": 30,
-    "1m": 60, "2m": 120, "5m": 300, "10m": 600,
-    "15m": 900, "30m": 1800, "1h": 3600
+    "15s": 15, "30s": 30, "1m": 60, "2m": 120, "5m": 300,
+    "10m": 600, "15m": 900, "30m": 1800
+}
+BINARIUM_INTERVALS = {
+    "15s": "15s", "30s": "30s", "1m": "1m", "2m": "2m",
+    "5m": "5m", "10m": "10m", "15m": "15m", "30m": "30m"
 }
 SESSION = requests.Session()
 SESSION.headers.update({
     "Accept": "application/json",
-    "User-Agent": "QUANTUM-AI-BinoDex/1.0"
+    "User-Agent": "QUANTUM-AI-Binarium/1.0",
+    "Origin": "https://binarium.com",
+    "Referer": "https://binarium.com/"
 })
 
-def binodex_get(path, params=None, timeout=20):
-    response = SESSION.get(BINODEX_API + path, params=params, timeout=timeout)
+def binarium_get(path, params=None, timeout=25):
+    response = SESSION.get(BINARIUM_API + path, params=params, timeout=timeout)
     response.raise_for_status()
     payload = response.json()
-    if isinstance(payload, dict) and payload.get("code", 200) not in (0, 200):
-        raise RuntimeError(payload.get("message") or "BinoDex API вернул ошибку.")
+    if isinstance(payload, dict) and payload.get("error"):
+        raise RuntimeError(str(payload.get("error")))
     return payload
 
 def get_pairs():
-    payload = binodex_get("/v1/pairs")
-    if isinstance(payload, dict):
-        pairs = payload.get("data", [])
-    else:
-        pairs = payload
-    if not isinstance(pairs, list):
-        raise RuntimeError("Неизвестный формат ответа BinoDex /v1/pairs.")
-    return pairs
+    payload = binarium_get("/assets", params={"pagination[limit]": 250, "pagination[offset]": 0})
+    rows = payload.get("data", []) if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        raise RuntimeError("Неизвестный формат каталога Binarium /assets.")
+    return rows
 
 def flag_is_true(value, default=False):
     if value is None:
@@ -41,58 +43,61 @@ def flag_is_true(value, default=False):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
 
-
 def available_binary_pairs():
     pairs = get_pairs()
+    # The scanner is deliberately OTC-only. Asset enabled means the instrument
+    # is listed by Binarium; mode-specific availability is exposed separately.
     available = [
         p for p in pairs
-        if flag_is_true(p.get("isAvailableBinary"))
-        and flag_is_true(p.get("isOpen"), default=True)
-        and p.get("symbol")
+        if p.get("code", "").startswith("OTC_")
+        and flag_is_true(p.get("enabled"))
+        and p.get("id") is not None
     ]
-    available.sort(key=lambda p: (
-        -int(p.get("popularity") or 0),
-        -int(p.get("payout") or 0),
-        str(p.get("symbol", ""))
-    ))
+    available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
     return pairs, available
 
-
 def public_symbol_rows(available):
-    return [{
-        "symbol": p["symbol"],
-        "name": p.get("fullName") or p.get("name") or p["symbol"],
-        "label": p.get("label") or p.get("name") or p["symbol"],
-        "category": p.get("category") or "",
-        "isOTC": flag_is_true(p.get("isOTC")),
-        "payout": p.get("payout"),
-        "lastPrice": p.get("lastPrice"),
-        "digits": p.get("digits")
-    } for p in available]
-
+    rows = []
+    for p in available:
+        profitability = p.get("profitability") or {}
+        binary = profitability.get("binary") or {}
+        turbo = profitability.get("turbo") or {}
+        rows.append({
+            "symbol": str(p["id"]),
+            "name": p.get("name") or p.get("code") or str(p["id"]),
+            "label": p.get("name") or p.get("code") or str(p["id"]),
+            "category": str(p.get("category") or ""),
+            "isOTC": True,
+            "payout": round(float(binary.get("current") or turbo.get("current") or 0) * 100),
+            "binary_enabled": flag_is_true(binary.get("enabled")),
+            "turbo_enabled": flag_is_true(turbo.get("enabled")),
+            "code": p.get("code", "")
+        })
+    return rows
 
 def compact_rows(payload):
     rows = payload.get("data", payload) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
-        raise RuntimeError("BinoDex вернул неизвестный формат свечей.")
+        raise RuntimeError("Binarium вернул неизвестный формат свечей.")
     result = []
+    from datetime import datetime
     for row in rows:
         try:
-            if isinstance(row, (list, tuple)) and len(row) >= 5:
-                stamp, opn, high, low, close = row[:5]
-            elif isinstance(row, dict):
-                stamp = row.get("time", row.get("timestamp"))
-                opn, high, low, close = row["open"], row["high"], row["low"], row["close"]
-            else:
+            if not isinstance(row, dict):
                 continue
-            stamp = float(stamp)
-            # BinoDex compact candles use Unix milliseconds.
-            seconds = int(stamp / 1000) if stamp > 100000000000 else int(stamp)
+            stamp = row.get("time", row.get("timestamp"))
+            if isinstance(stamp, str):
+                stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            else:
+                stamp = float(stamp)
+                if stamp > 100000000000:
+                    stamp /= 1000
             result.append({
-                "time": seconds, "open": float(opn), "high": float(high),
-                "low": float(low), "close": float(close)
+                "time": int(stamp), "open": float(row["open"]),
+                "high": float(row["high"]), "low": float(row["low"]),
+                "close": float(row["close"])
             })
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
     result.sort(key=lambda candle: candle["time"])
     deduped = {}
@@ -124,68 +129,38 @@ BATCH_BACKTEST_CACHE = {}
 
 
 def fetch_candles(symbol, timeframe, limit=300, category=None):
-    if timeframe not in TIMEFRAMES:
-        raise ValueError("Неподдерживаемый таймфрейм.")
-    cache_key = (symbol, timeframe, limit, category)
+    if timeframe not in TIMEFRAMES or timeframe not in BINARIUM_INTERVALS:
+        raise ValueError("Неподдерживаемый таймфрейм Binarium.")
+    try:
+        asset_id = int(symbol)
+    except (TypeError, ValueError):
+        raise ValueError("Некорректный ID инструмента Binarium.")
+    cache_key = (asset_id, timeframe, limit)
     cached = CANDLE_CACHE.get(cache_key)
     now_mono = time.monotonic()
-    # Candles cannot change before the selected timeframe closes; reuse the
-    # same BinoDex response for signal and backtest requests in that interval.
     if cached and now_mono - cached[0] < TIMEFRAMES[timeframe]:
         return [dict(row) for row in cached[1]]
-    target_seconds = TIMEFRAMES[timeframe]
 
-    # BinoDex has been observed to provide 1-second and 1-minute candles.
-    # Build intermediate/higher intervals only from BinoDex OHLC data.
-    source_interval = "1s" if target_seconds < 60 else "1m"
-    source_seconds = 1 if target_seconds < 60 else 60
-    ratio = target_seconds // source_seconds
-    required = limit * ratio + ratio
-    end_ms = int(time.time() * 1000)
-    start_ms = end_ms - source_seconds * required * 1000
-
-    candles_by_time = {}
-    cursor_ms = start_ms
-    pages = 0
-    while cursor_ms < end_ms and pages < 60 and len(candles_by_time) < required:
-        remaining = required - len(candles_by_time)
-        params = {
-            "symbol": symbol,
-            "interval": source_interval,
-            "startTime": cursor_ms,
-            "endTime": end_ms,
-            "limit": min(1000, max(30, remaining)),
-            "format": "compact"
-        }
-        if category:
-            params["category"] = category
-        payload = binodex_get("/v1/klines", params=params, timeout=25)
-        page = compact_rows(payload)
-        pages += 1
-        if not page:
-            break
-        for candle in page:
-            candles_by_time[candle["time"]] = candle
-        last_time = max(candle["time"] for candle in page)
-        next_cursor = (last_time + source_seconds) * 1000
-        if next_cursor <= cursor_ms:
-            break
-        cursor_ms = next_cursor
-        if last_time * 1000 >= end_ms - source_seconds * 1000:
-            break
-
-    source_candles = [candles_by_time[key] for key in sorted(candles_by_time)]
-    if not source_candles:
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(seconds=TIMEFRAMES[timeframe] * (limit + 5))
+    params = {
+        "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "detalization": BINARIUM_INTERVALS[timeframe]
+    }
+    payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
+    candles = compact_rows(payload)
+    if not candles:
         return []
-    candles = source_candles if target_seconds == source_seconds else aggregate_candles(source_candles, target_seconds)
+    # Exclude the currently forming candle; signals and tests use closed bars only.
+    seconds = TIMEFRAMES[timeframe]
+    current_epoch = int(time.time())
+    candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
     result = candles[-limit:]
     CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result])
-    # Keep memory bounded on long-running instances.
     if len(CANDLE_CACHE) > 500:
-        expired = [key for key, value in CANDLE_CACHE.items()
-                   if time.monotonic() - value[0] >= TIMEFRAMES.get(key[1], 60)]
-        for key in expired:
-            CANDLE_CACHE.pop(key, None)
+        CANDLE_CACHE.clear()
     return result
 
 @app.get("/")
@@ -194,7 +169,7 @@ def index():
 
 @app.get("/health")
 def health():
-    return jsonify({"ok": True, "service": "QUANTUM AI BinoDex", "provider": "BinoDex direct API"})
+    return jsonify({"ok": True, "service": "QUANTUM AI Binarium", "provider": "Binarium direct API"})
 
 @app.get("/api/bootstrap")
 def bootstrap():
@@ -207,7 +182,7 @@ def bootstrap():
             "binary_pairs": len(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
-            "source": "BinoDex direct API",
+            "source": "Binarium direct API",
             "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
         })
     except Exception as exc:
@@ -217,8 +192,8 @@ def bootstrap():
 @app.get("/api/status")
 def status():
     result = {
-        "service": "QUANTUM AI BinoDex",
-        "provider": "BinoDex direct API",
+        "service": "QUANTUM AI Binarium",
+        "provider": "Binarium direct API",
         "key_required": False
     }
     try:
@@ -242,7 +217,7 @@ def symbols():
         return jsonify({
             "symbols": public_symbol_rows(available),
             "count": len(available),
-            "source": "BinoDex direct API"
+            "source": "Binarium direct API"
         })
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
@@ -257,17 +232,17 @@ def candles():
     except ValueError:
         return jsonify({"error": "Некорректный limit."}), 400
     if not symbol:
-        return jsonify({"error": "Выберите инструмент BinoDex."}), 400
+        return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
     try:
         bars = fetch_candles(symbol, tf, limit, category)
         if not bars:
-            return jsonify({"error": "BinoDex не вернул свечи для этого инструмента и таймфрейма."}), 502
-        return jsonify({"candles": bars, "symbol": symbol, "timeframe": tf, "count": len(bars), "source": "BinoDex direct API"})
+            return jsonify({"error": "Binarium не вернул свечи для этого инструмента и таймфрейма."}), 502
+        return jsonify({"candles": bars, "symbol": symbol, "timeframe": tf, "count": len(bars), "source": "Binarium direct API"})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"BinoDex klines HTTP {code}. Проверьте доступность интервала для этого инструмента."}), 502
+        return jsonify({"error": f"Binarium candles HTTP {code}. Проверьте доступность интервала для этого инструмента."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -943,7 +918,7 @@ def signal():
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
             "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
-            "source": "BinoDex direct API",
+            "source": "Binarium direct API",
             "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
             "candles": closed_bars
         })
@@ -952,7 +927,7 @@ def signal():
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
+        return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -1078,7 +1053,7 @@ def backtest_batch():
                                  "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                                  "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
                     "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
-                    "source": "BinoDex direct API"
+                    "source": "Binarium direct API"
                 })
             except ValueError as exc:
                 message = str(exc)
@@ -1099,7 +1074,7 @@ def backtest_batch():
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
+        return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -1156,13 +1131,13 @@ def backtest():
                          "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                          "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
-            "source": "BinoDex direct API"
+            "source": "Binarium direct API"
         })
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"BinoDex klines HTTP {code}. Этот интервал может быть недоступен."}), 502
+        return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
