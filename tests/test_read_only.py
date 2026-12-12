@@ -173,6 +173,17 @@ class CandleNormalizationTests(unittest.TestCase):
 
 
 
+class BacktestMetricSemanticsTests(unittest.TestCase):
+    def test_warmup_is_not_misreported_as_training_accuracy(self):
+        metrics = app_module.backtest_segment_metadata(
+            total_bars=900, validation_start=441, test_start=630
+        )
+        self.assertIsNone(metrics["train_accuracy"])
+        self.assertEqual(metrics["warmup_bars"], 441)
+        self.assertEqual(metrics["validation_bars"], 189)
+        self.assertEqual(metrics["test_bars"], 270)
+
+
 class ExpiryInputTests(unittest.TestCase):
     def setUp(self):
         app_module.app.config.update(TESTING=True)
