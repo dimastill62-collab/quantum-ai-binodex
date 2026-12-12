@@ -172,5 +172,39 @@ class CandleNormalizationTests(unittest.TestCase):
         self.assertEqual([bar["time"] for bar in app_module.compact_rows(payload)], [100])
 
 
+
+class ExpiryInputTests(unittest.TestCase):
+    def test_expiry_parser_accepts_only_supported_integer_range(self):
+        for value in ("1", "2", "3", "4", "5"):
+            with self.subTest(value=value):
+                self.assertEqual(app_module.parse_expiry(value), int(value))
+
+    def test_expiry_parser_rejects_invalid_or_out_of_range_values(self):
+        for value in ("", "0", "6", "-1", "1.5", "abc", None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    app_module.parse_expiry(value)
+
+    def test_signal_rejects_invalid_expiry_before_provider_request(self):
+        for value in ("0", "6", "1.5", "abc"):
+            with self.subTest(value=value):
+                with patch.object(app_module, "fetch_candles") as fetch:
+                    response = self.client.get(
+                        "/api/signal?symbol=123&tf=1m&expiry=" + value
+                    )
+                self.assertEqual(response.status_code, 400)
+                fetch.assert_not_called()
+
+    def test_backtest_rejects_invalid_expiry_before_provider_request(self):
+        for value in ("0", "6", "1.5", "abc"):
+            with self.subTest(value=value):
+                with patch.object(app_module, "fetch_candles") as fetch:
+                    response = self.client.get(
+                        "/api/backtest?symbol=123&tf=1m&expiry=" + value
+                    )
+                self.assertEqual(response.status_code, 400)
+                fetch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
