@@ -102,3 +102,10 @@ The next investigation target is still the platform-owned frontend bundle, not t
 The walk-forward and batch-backtest cache keys now include a BLAKE2 fingerprint of every closed candle's timestamp and OHLC values. Previously, those keys used only the series length, first/last timestamps, and last close, which could reuse stale results if an earlier candle was revised while the endpoints remained unchanged. A focused unit test now verifies that an internal OHLC revision and a timestamp revision both change the fingerprint, while an identical candle snapshot remains stable.
 
 GitHub Actions run #11 for commit `5084ca0aad7c047dd8b0011c85077a1b4071c7a9` completed the dependency installation and full unit-test command successfully. The follow-up documentation update is subject to its own CI run.
+
+
+## Candle input validation hardening (2026-12-12)
+
+Candle normalization now rejects non-finite OHLC prices, impossible high/low ranges, and non-positive or non-finite timestamps. ISO-8601 timestamps without an explicit timezone are interpreted as UTC rather than inheriting the host machine timezone, preventing deployment-region-dependent candle shifts.
+
+Unit tests cover NaN/Infinity prices, impossible OHLC ranges, naive ISO timestamps, and invalid timestamps. GitHub Actions run #20 for commit `0f82c1ed560ba42a8cade781dbf61909bccb9add` passed. The timestamp-normalization changes in commits `f62b6d5edbf52d66f74709c668036a5072bdd983` and `1f555bc432f8c933a871cdcec15b68c42d143917` also passed CI (runs #21 and #23 respectively).
