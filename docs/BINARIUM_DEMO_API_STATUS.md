@@ -95,3 +95,10 @@ The GitHub Actions run for commit `bd257357cb58b2e093b9bbec1aa76975e29c1f19` com
 A follow-up review of the Flask application confirms that its exposed API surface consists of read-only endpoints for bootstrap/status, symbols, candles, signals, and backtests. The app has no registered order-submission route. The browser terminal calls those analysis endpoints and displays an explicit disabled-execution banner.
 
 The next investigation target is still the platform-owned frontend bundle, not this Flask app: trace the wallet selection action/getter, the complete `shouldOpenDemoOnStart` implementation, the demo queue publisher, and the `BuyOption` serializer. Until those are located and the server-side account binding is independently established, there is no reliable basis for adding order submission.
+
+
+## Backtest cache integrity fix (2026-12-12)
+
+The walk-forward and batch-backtest cache keys now include a BLAKE2 fingerprint of every closed candle's timestamp and OHLC values. Previously, those keys used only the series length, first/last timestamps, and last close, which could reuse stale results if an earlier candle was revised while the endpoints remained unchanged. A focused unit test now verifies that an internal OHLC revision and a timestamp revision both change the fingerprint, while an identical candle snapshot remains stable.
+
+GitHub Actions run #11 for commit `5084ca0aad7c047dd8b0011c85077a1b4071c7a9` completed the dependency installation and full unit-test command successfully. The follow-up documentation update is subject to its own CI run.
