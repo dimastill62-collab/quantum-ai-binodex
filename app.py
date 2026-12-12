@@ -940,6 +940,7 @@ def signal():
         code = exc.response.status_code if exc.response is not None else "unknown"
         return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
     except Exception as exc:
+        app.logger.exception("Binarium signal calculation failed: symbol=%s timeframe=%s", symbol, tf)
         return jsonify({"error": str(exc)}), 502
 
 
