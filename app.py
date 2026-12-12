@@ -1134,8 +1134,6 @@ def signal():
         return jsonify({"error": str(exc)}), 400
     try:
         symbol = validate_otc_symbol(symbol)
-        symbol = validate_otc_symbol(symbol)
-        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         closed_bars = closed_candles(bars, actual_tf)
         analysis = analyze_direction(closed_bars, expiry_bars)
@@ -1147,8 +1145,6 @@ def signal():
             "candles": closed_bars
         })
         return jsonify(analysis)
-    except InvalidOTCSymbol as exc:
-        return jsonify({"error": str(exc)}), 400
     except InvalidOTCSymbol as exc:
         return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
@@ -1236,6 +1232,7 @@ def backtest_batch():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
@@ -1303,6 +1300,8 @@ def backtest_batch():
                 if value[0] < cutoff:
                     BATCH_BACKTEST_CACHE.pop(key, None)
         return jsonify(payload)
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
@@ -1328,6 +1327,7 @@ def backtest():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     try:
+        symbol = validate_otc_symbol(symbol)
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
@@ -1368,6 +1368,8 @@ def backtest():
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
             "source": "Binarium direct API"
         })
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
