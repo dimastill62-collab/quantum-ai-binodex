@@ -48,6 +48,7 @@ CATALOG_CACHE = {"at": 0.0, "rows": None}
 
 def get_pairs():
     """Cache the public asset catalog briefly to avoid duplicate upstream calls."""
+    # Deep copies isolate nested provider dictionaries from accidental mutation.
     now = time.monotonic()
     cached_rows = CATALOG_CACHE.get("rows")
     if cached_rows is not None and now - CATALOG_CACHE.get("at", 0.0) < CATALOG_CACHE_TTL:
