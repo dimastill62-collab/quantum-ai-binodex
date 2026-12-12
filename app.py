@@ -419,7 +419,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
         raise ValueError(f"Для проверки стратегии нужно не менее 120 закрытых свечей; получено {len(closes)}.")
 
     test_start = max(90, int(len(closes) * 0.70))
-    validation_start = max(60, int(test_start * 0.70))
+    validation_start = max(60, int(test_start * (0.50 if fast_mode else 0.70)))
     if test_start - validation_start < 25 or len(closes) - test_start < 25:
         raise ValueError("Недостаточно свечей для раздельной проверки стратегии.")
 
@@ -427,7 +427,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     # Lower only the inner candidate minimum there; the outer WF folds still
     # require >=5 trades each, and the final untouched holdout still requires
     # >=20 trades at >=80% accuracy.
-    minimum_validation_trades = 6 if fast_mode else 30
+    minimum_validation_trades = 9 if fast_mode else 30
 
     if fast_mode:
         # Broader but still bounded candidate grid for walk-forward folds.
@@ -515,7 +515,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                         # validation slice; do not let an empty/weak slice disappear
                                         # from the stability score.
                                         fold_trades = [fold_wins[j] + fold_losses[j] for j in range(3)]
-                                        minimum_fold_trades = 1 if fast_mode else 5
+                                        minimum_fold_trades = 2 if fast_mode else 5
                                         if trades < minimum_validation_trades or any(n < minimum_fold_trades for n in fold_trades):
                                             continue
                                         p = wins / trades
