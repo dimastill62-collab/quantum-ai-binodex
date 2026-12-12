@@ -145,3 +145,5 @@ The previous response exposed the validation hit rate a second time as `train_ac
 
 
 - Centralized closed-candle filtering across live signal, single-asset backtest, and batch backtest routes. Tests verify the current forming candle is excluded at the exact close boundary.
+
+- Analysis endpoints now validate requested asset IDs against the enabled OTC catalog before requesting candles; unknown or unavailable assets return HTTP 400. Tests cover candles, signal, single-asset backtest, and batch backtest routes.
