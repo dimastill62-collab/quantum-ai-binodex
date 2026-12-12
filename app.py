@@ -474,7 +474,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                     gap_bps = abs(fast_values[i] - slow_values[i]) / max(abs(closes[i]), 1e-12) * 10000
                     trend = 1 if fast_values[i] > slow_values[i] else (-1 if fast_values[i] < slow_values[i] else 0)
                     momentum = 1 if closes[i] > closes[i - momentum_period] else (-1 if closes[i] < closes[i - momentum_period] else 0)
-                    feature_rows.append((rv, adx_value, gap_bps, trend, momentum, candle_vote(bars[i]), closes[i + expiry_bars] - closes[i]))
+                    feature_rows.append((i, rv, adx_value, gap_bps, trend, momentum, candle_vote(bars[i]), closes[i + expiry_bars] - closes[i]))
 
                 for trend_weight, rsi_threshold, rsi_weight, candle_weight in score_variants:
                     for min_adx in adx_thresholds:
@@ -483,7 +483,9 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                 for selected_direction in (1, -1):
                                     for entry_mode in ("continuation", "pullback"):
                                         wins = losses = 0
-                                        for rv, adx_value, gap_bps, trend, momentum, candle, delta in feature_rows:
+                                        fold_wins = [0, 0, 0]
+                                        fold_losses = [0, 0, 0]
+                                        for row_index, rv, adx_value, gap_bps, trend, momentum, candle, delta in feature_rows:
                                             if adx_value < min_adx or gap_bps < min_gap_bps or trend != selected_direction:
                                                 continue
                                             if entry_mode == "continuation" and momentum != selected_direction:
@@ -501,10 +503,13 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                             direction = 1 if score > 0 else -1
                                             if direction != selected_direction or delta == 0:
                                                 continue
+                                            fold_index = min(2, max(0, int((row_index - validation_start) * 3 / max(1, test_start - validation_start))))
                                             if (delta > 0 and direction > 0) or (delta < 0 and direction < 0):
                                                 wins += 1
+                                                fold_wins[fold_index] += 1
                                             else:
                                                 losses += 1
+                                                fold_losses[fold_index] += 1
                                         trades = wins + losses
                                         if trades < minimum_validation_trades:
                                             continue
@@ -518,7 +523,18 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                             "selected_direction": selected_direction,
                                             "validation_wins": wins, "validation_losses": losses,
                                             "validation_trades": trades, "validation_accuracy": p,
-                                            "validation_lower_bound": wilson_lower_bound(wins, trades)
+                                            "validation_lower_bound": wilson_lower_bound(wins, trades),
+                                            "validation_fold_results": [
+                                                {"trades": fold_wins[j] + fold_losses[j],
+                                                 "accuracy": (round(fold_wins[j] / (fold_wins[j] + fold_losses[j]) * 100, 2)
+                                                              if fold_wins[j] + fold_losses[j] else None)}
+                                                for j in range(3)
+                                            ],
+                                            "validation_stability_floor": min(
+                                                [fold_wins[j] / (fold_wins[j] + fold_losses[j])
+                                                 for j in range(3) if fold_wins[j] + fold_losses[j] >= 3],
+                                                default=0.0
+                                            )
                                         })
 
     profiles = {}
@@ -526,9 +542,13 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
         pool = candidates[selected_direction]
         if not pool:
             continue
+        # Prefer candidates that remain directionally consistent across
+        # chronological validation subwindows, rather than a single lucky run.
+        # The stability floor is a tie-break/penalty, never a qualification claim.
         best_validation = max(x["validation_lower_bound"] for x in pool)
-        competitive = [x for x in pool if x["validation_lower_bound"] >= best_validation - 0.02]
+        competitive = [x for x in pool if x["validation_lower_bound"] >= best_validation - 0.05]
         best = max(competitive, key=lambda x: (
+            0.65 * x["validation_lower_bound"] + 0.35 * x["validation_stability_floor"],
             x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
         ))
         wins = losses = draws = 0
