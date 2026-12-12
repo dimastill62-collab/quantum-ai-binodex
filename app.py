@@ -209,6 +209,15 @@ def aggregate_candles(candles, target_seconds):
     return [grouped[key] for key in sorted(grouped)]
 
 
+def closed_candles(bars, timeframe, now=None):
+    """Exclude the still-forming candle consistently from every analysis path."""
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("Неподдерживаемый таймфрейм для фильтрации свечей.")
+    current_epoch = int(time.time()) if now is None else int(now)
+    seconds = TIMEFRAMES[timeframe]
+    return [bar for bar in bars if int(bar["time"]) + seconds <= current_epoch]
+
+
 CANDLE_CACHE = {}
 # Remember the coarsest native detail required by each Binarium asset after
 # receiving the provider's explicit "Quote detalization too high" response.
@@ -1106,9 +1115,7 @@ def signal():
         return jsonify({"error": str(exc)}), 400
     try:
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
-        seconds = TIMEFRAMES[actual_tf]
-        now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        closed_bars = closed_candles(bars, actual_tf)
         analysis = analyze_direction(closed_bars, expiry_bars)
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
@@ -1206,7 +1213,7 @@ def backtest_batch():
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        closed_bars = closed_candles(bars, actual_tf, now)
         snapshot = (
             symbol, actual_tf, category, len(closed_bars),
             candle_snapshot_signature(closed_bars)
@@ -1298,7 +1305,7 @@ def backtest():
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
-        closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
+        closed_bars = closed_candles(bars, actual_tf, now)
         _, profile = optimize_strategy(closed_bars, expiry_bars)
         wf_results = walk_forward_validate(closed_bars, expiry_bars)
         profile = select_validated_direction(profile, wf_results)
