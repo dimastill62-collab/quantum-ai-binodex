@@ -275,7 +275,6 @@ def bootstrap():
             **availability_counts(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
-            **availability_counts(available),
             "source": "Binarium direct API",
             "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
         })
@@ -316,6 +315,7 @@ def symbols():
         return jsonify({
             "symbols": public_symbol_rows(available),
             "count": len(available),
+            **availability_counts(available),
             "source": "Binarium direct API"
         })
     except Exception as exc:
