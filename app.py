@@ -662,10 +662,16 @@ WALK_FORWARD_CACHE = {}
 def walk_forward_validate(bars, expiry_bars=1):
     """Three expanding-window, strictly forward tests; every fold must clear 80%."""
     if len(bars) < 400:
+        reason = f"Недостаточно истории для walk-forward: нужно 400 закрытых свечей, получено {len(bars)}."
         return {
             side: {"wins": 0, "losses": 0, "trades": 0, "accuracy": None,
                    "folds_passed": 0, "folds_total": 3, "qualified": False,
-                   "fold_results": []}
+                   "fold_results": [
+                       {"fold": n, "trades": 0, "wins": 0, "losses": 0,
+                        "accuracy": None, "passed": False,
+                        "training_status": "not_run", "training_error": reason}
+                       for n in (1, 2, 3)
+                   ]}
             for side in ("BUY", "SELL")
         }
 
@@ -691,11 +697,15 @@ def walk_forward_validate(bars, expiry_bars=1):
     for fold_number, (train_fraction, end_fraction) in enumerate(fold_specs, 1):
         train_end = int(len(bars) * train_fraction)
         fold_end = min(int(len(bars) * end_fraction), len(bars))
+        training_error = None
         try:
             _, trained_profile = optimize_strategy(bars[:train_end], expiry_bars, fast_mode=True)
             trained_sides = trained_profile.get("direction_profiles", {})
-        except ValueError:
+            training_status = "trained" if trained_sides else "no_direction_candidates"
+        except ValueError as exc:
             trained_sides = {}
+            training_error = str(exc)
+            training_status = "training_rejected"
 
         for side_name in ("BUY", "SELL"):
             profile = trained_sides.get(side_name)
@@ -750,7 +760,11 @@ def walk_forward_validate(bars, expiry_bars=1):
                 "fold": fold_number, "trades": trades,
                 "wins": wins, "losses": losses,
                 "accuracy": round(accuracy, 2) if accuracy is not None else None,
-                "passed": fold_passed
+                "passed": fold_passed,
+                "training_status": training_status,
+                "training_error": training_error,
+                "train_bars": train_end,
+                "test_bars": max(0, fold_end - train_end)
             })
 
     results = {}
