@@ -23,7 +23,17 @@ SESSION.headers.update({
 
 def binarium_get(path, params=None, timeout=25):
     response = SESSION.get(BINARIUM_API + path, params=params, timeout=timeout)
-    response.raise_for_status()
+    if response.status_code >= 400:
+        detail = (response.text or "").strip().replace("\\n", " ")[:700]
+        app.logger.error(
+            "Binarium API error status=%s path=%s params=%s body=%s",
+            response.status_code, path, params, detail
+        )
+        error = requests.HTTPError(
+            f"Binarium API HTTP {response.status_code}: {detail}",
+            response=response
+        )
+        raise error
     payload = response.json()
     if isinstance(payload, dict) and payload.get("error"):
         raise RuntimeError(str(payload.get("error")))
@@ -938,7 +948,9 @@ def signal():
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
+        detail = str(exc)[:700]
+        app.logger.error("Binarium candles request failed: %s", detail)
+        return jsonify({"error": detail, "provider_status": code}), 502
     except Exception as exc:
         app.logger.exception("Binarium signal calculation failed: symbol=%s timeframe=%s", symbol, tf)
         return jsonify({"error": str(exc)}), 502
@@ -1086,7 +1098,9 @@ def backtest_batch():
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"Binarium candles HTTP {code}. Этот интервал может быть недоступен."}), 502
+        detail = str(exc)[:700]
+        app.logger.error("Binarium signal candles request failed: %s", detail)
+        return jsonify({"error": detail, "provider_status": code}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
