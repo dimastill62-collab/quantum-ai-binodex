@@ -508,6 +508,16 @@ def adx_series(bars, period=14):
     return result
 
 
+def backtest_segment_metadata(total_bars, validation_start, test_start):
+    """Describe the chronological segments without inventing a training score."""
+    return {
+        "train_accuracy": None,
+        "warmup_bars": validation_start,
+        "validation_bars": test_start - validation_start,
+        "test_bars": total_bars - test_start
+    }
+
+
 def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     """Tune BUY and SELL independently on validation, then score each once on a
     chronologically later, untouched test segment.
@@ -705,10 +715,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
             "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
             # The initial segment seeds indicators only; no training hit rate is computed.
-            "train_accuracy": None,
-            "warmup_bars": validation_start,
-            "validation_bars": test_start - validation_start,
-            "test_bars": len(closes) - test_start,
+            **backtest_segment_metadata(len(closes), validation_start, test_start),
             "minimum_validation_trades": minimum_validation_trades,
             "required_accuracy": 80, "minimum_test_trades": 20,
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
