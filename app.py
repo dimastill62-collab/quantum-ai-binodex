@@ -122,15 +122,19 @@ def availability_counts(available):
     }
 
 
+class InvalidOTCSymbol(ValueError):
+    """Raised when an analysis request targets an invalid or unavailable OTC asset."""
+
+
 def validate_otc_symbol(symbol):
     """Require a currently listed, enabled OTC instrument before querying candles."""
     try:
         asset_id = int(symbol)
     except (TypeError, ValueError, OverflowError):
-        raise ValueError("Некорректный ID инструмента Binarium.")
+        raise InvalidOTCSymbol("Некорректный ID инструмента Binarium.")
     _pairs, available = available_binary_pairs()
     if not any(int(pair["id"]) == asset_id for pair in available):
-        raise ValueError("Инструмент отсутствует в доступном OTC-каталоге Binarium.")
+        raise InvalidOTCSymbol("Инструмент отсутствует в доступном OTC-каталоге Binarium.")
     return str(asset_id)
 
 
@@ -1143,6 +1147,10 @@ def signal():
             "candles": closed_bars
         })
         return jsonify(analysis)
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
+    except InvalidOTCSymbol as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except requests.HTTPError as exc:
