@@ -1035,6 +1035,17 @@ def analyze_direction(bars, expiry_bars=1):
                      "candle_weight": p["candle_weight"], "minimum_adx": p["min_adx"], "minimum_ema_gap_bps": p["min_gap_bps"]}
     }
 
+def parse_expiry(value):
+    """Accept only explicit supported expiry lengths; never silently clamp user input."""
+    try:
+        expiry = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректная экспирация.")
+    if not 1 <= expiry <= 5:
+        raise ValueError("Экспирация должна быть от 1 до 5 свечей.")
+    return expiry
+
+
 @app.get("/api/signal")
 def signal():
     symbol = request.args.get("symbol", "").strip()
@@ -1045,14 +1056,11 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        expiry_bars = parse_expiry(request.args.get("expiry", "1"))
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        try:
-            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
-        except ValueError:
-            return jsonify({"error": "Некорректная экспирация."}), 400
         analysis = analyze_direction(closed_bars, expiry_bars)
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
@@ -1232,14 +1240,11 @@ def backtest():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
+        expiry_bars = parse_expiry(request.args.get("expiry", "1"))
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
-        try:
-            expiry_bars = min(max(int(request.args.get("expiry", "1")), 1), 5)
-        except ValueError:
-            return jsonify({"error": "Некорректная экспирация."}), 400
         _, profile = optimize_strategy(closed_bars, expiry_bars)
         wf_results = walk_forward_validate(closed_bars, expiry_bars)
         profile = select_validated_direction(profile, wf_results)
