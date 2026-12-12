@@ -72,6 +72,21 @@ def available_binary_pairs():
     available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
     return pairs, available
 
+def availability_counts(available):
+    """Count binary and turbo availability separately; an asset may support both."""
+    binary_count = 0
+    turbo_count = 0
+    for pair in available:
+        profitability = pair.get("profitability") or {}
+        binary_count += int(flag_is_true((profitability.get("binary") or {}).get("enabled")))
+        turbo_count += int(flag_is_true((profitability.get("turbo") or {}).get("enabled")))
+    return {
+        "otc_assets": len(available),
+        "binary_pairs": binary_count,
+        "turbo_pairs": turbo_count
+    }
+
+
 def public_symbol_rows(available):
     rows = []
     for p in available:
@@ -257,10 +272,10 @@ def bootstrap():
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
-            "otc_assets": len(available),
-            "binary_pairs": len(available),
+            **availability_counts(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
+            **availability_counts(available),
             "source": "Binarium direct API",
             "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
         })
@@ -286,8 +301,8 @@ def status():
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
-            "binary_pairs": len(available),
-            "message": f"Прямое подключение Binarium работает. Доступно бинарных инструментов: {len(available)}."
+            **availability_counts(available),
+            "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
         })
     except Exception as exc:
         result.update({"connected": False, "venue_access": False, "message": str(exc)})
