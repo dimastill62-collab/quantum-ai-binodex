@@ -142,3 +142,6 @@ The previous response exposed the validation hit rate a second time as `train_ac
 - Candle history limits are validated explicitly (30–1000). Invalid, fractional, zero, negative, and out-of-range values return HTTP 400 instead of being silently clamped.
 - Unit tests cover catalog TTL reuse and copy isolation, response headers, no-store behavior, and strict candle-limit validation.
 - These changes do not add trading routes or enable order execution.
+
+
+- Centralized closed-candle filtering across live signal, single-asset backtest, and batch backtest routes. Tests verify the current forming candle is excluded at the exact close boundary.
