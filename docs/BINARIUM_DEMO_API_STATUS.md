@@ -75,3 +75,14 @@ The observed `v1.Profile.GetProfile` response contained profile details and no a
 The frontend setting `openDemoWalletOnStart` is set when `terminalService.shouldOpenDemoOnStart()` returns true. The observed fragment only shows startup behavior and does not establish how the active wallet is selected or how an order is routed.
 
 These observations narrow the investigation but do not change the enablement requirements above. The next useful source is the complete public frontend JavaScript bundle, searched locally for the implementations of `shouldOpenDemoOnStart`, wallet-selection actions/getters, the demo queue branch, and the `BuyOption` serializer. No credentials, cookies, tokens, or HAR export are needed.
+
+
+## Public platform behavior cross-check (2026-12-12)
+
+The official Binarium FAQ says demo and real accounts can be used simultaneously and switched in the terminal. It also describes the visible direction labels as an increase forecast (Up or Call) and a decrease forecast (Down or Put).
+
+Sources:
+- https://binarium.com/main/faq?c=start
+- https://binarium.com/main/faq?c=terminology
+
+This confirms the user-facing concepts, but it does not document the authenticated RPC enum values, selected-wallet binding, or server-side account-routing contract. In particular, Call/Put must not be copied into the API kind field without observing the actual serialized request. The DEMO-only execution gate therefore remains unchanged.
