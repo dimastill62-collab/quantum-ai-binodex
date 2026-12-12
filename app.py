@@ -1,5 +1,6 @@
 import hashlib
 import math
+from copy import deepcopy
 import os
 import time
 import requests
@@ -50,15 +51,15 @@ def get_pairs():
     now = time.monotonic()
     cached_rows = CATALOG_CACHE.get("rows")
     if cached_rows is not None and now - CATALOG_CACHE.get("at", 0.0) < CATALOG_CACHE_TTL:
-        return [dict(row) if isinstance(row, dict) else row for row in cached_rows]
+        return deepcopy(cached_rows)
 
     payload = binarium_get("/assets", params={"pagination[limit]": 250, "pagination[offset]": 0})
     rows = payload.get("data", []) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         raise RuntimeError("Неизвестный формат каталога Binarium /assets.")
     CATALOG_CACHE["at"] = now
-    CATALOG_CACHE["rows"] = [dict(row) if isinstance(row, dict) else row for row in rows]
-    return [dict(row) if isinstance(row, dict) else row for row in rows]
+    CATALOG_CACHE["rows"] = deepcopy(rows)
+    return deepcopy(rows)
 
 def flag_is_true(value, default=False):
     if value is None:
