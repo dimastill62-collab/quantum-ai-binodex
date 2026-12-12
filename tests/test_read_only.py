@@ -263,5 +263,26 @@ class ResponseSecurityHeaderTests(unittest.TestCase):
             response = self.client.get("/api/status")
         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
 
+
+class CandleLimitInputTests(unittest.TestCase):
+    def setUp(self):
+        app_module.app.config.update(TESTING=True)
+        self.client = app_module.app.test_client()
+
+    def test_limit_parser_accepts_supported_range(self):
+        self.assertEqual(app_module.parse_candle_limit("30"), 30)
+        self.assertEqual(app_module.parse_candle_limit("300"), 300)
+        self.assertEqual(app_module.parse_candle_limit("1000"), 1000)
+
+    def test_limit_parser_rejects_invalid_values_without_provider_request(self):
+        for value in ("0", "29", "1001", "1.5", "abc", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    app_module.parse_candle_limit(value)
+                with patch.object(app_module, "fetch_candles") as fetch:
+                    response = self.client.get("/api/candles?symbol=123&limit=" + value)
+                self.assertEqual(response.status_code, 400)
+                fetch.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
