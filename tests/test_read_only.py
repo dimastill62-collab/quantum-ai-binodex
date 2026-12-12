@@ -1,0 +1,46 @@
+import unittest
+from unittest.mock import patch
+
+import app as app_module
+
+
+class ReadOnlyExecutionTests(unittest.TestCase):
+    def setUp(self):
+        app_module.app.config.update(TESTING=True)
+        self.client = app_module.app.test_client()
+
+    def test_status_explicitly_disables_execution(self):
+        with patch.object(app_module, "available_binary_pairs", return_value=([], [])):
+            response = self.client.get("/api/status")
+
+        self.assertEqual(response.status_code, 200)
+        execution = response.get_json()["execution"]
+        self.assertIs(execution["enabled"], False)
+        self.assertEqual(execution["mode"], "read_only")
+
+    def test_execution_remains_disabled_when_provider_is_unavailable(self):
+        with patch.object(
+            app_module, "available_binary_pairs",
+            side_effect=RuntimeError("provider unavailable")
+        ):
+            response = self.client.get("/api/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.get_json()["execution"]["enabled"], False)
+
+    def test_order_submission_endpoint_is_not_exposed(self):
+        response = self.client.post(
+            "/rpc/v1.Trading.BuyOption",
+            json={"asset": 1, "kind": "unknown", "sum": 1}
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_no_trade_or_execution_routes_are_registered(self):
+        paths = {rule.rule for rule in app_module.app.url_map.iter_rules()}
+        self.assertNotIn("/api/trade", paths)
+        self.assertNotIn("/api/execute", paths)
+        self.assertNotIn("/rpc/v1.Trading.BuyOption", paths)
+
+
+if __name__ == "__main__":
+    unittest.main()
