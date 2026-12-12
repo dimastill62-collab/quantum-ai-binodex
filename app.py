@@ -433,11 +433,18 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
         # Broader but still bounded candidate grid for walk-forward folds.
         # This explores more than one EMA regime and score mix without
         # relaxing the outer 80% / minimum-sample qualification rules.
-        fast_periods = (5, 9)
-        slow_periods = (18, 26)
-        momentum_periods = (3, 5)
+        # Broader candidate search for short WF training windows. The
+        # untouched outer folds remain the gate against overfitting.
+        fast_periods = (5, 7, 9, 12)
+        slow_periods = (18, 26, 34)
+        momentum_periods = (3, 5, 8)
         score_thresholds = (1, 2)
-        score_variants = ((2, 55, 1, 1), (1, 55, 1, 0))
+        score_variants = (
+            (1, 50, 0, 0),
+            (1, 55, 1, 0),
+            (2, 55, 1, 1),
+            (3, 60, 1, 1)
+        )
     else:
         fast_periods = (5, 9, 12)
         slow_periods = (18, 26, 34)
