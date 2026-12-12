@@ -51,6 +51,28 @@ class ReadOnlyExecutionTests(unittest.TestCase):
                 )
 
 
+class AvailabilityCountTests(unittest.TestCase):
+    def test_binary_and_turbo_counts_are_separate(self):
+        assets = [
+            {"profitability": {
+                "binary": {"enabled": True},
+                "turbo": {"enabled": True}
+            }},
+            {"profitability": {
+                "binary": {"enabled": False},
+                "turbo": {"enabled": "true"}
+            }},
+            {"profitability": {
+                "binary": {"enabled": 1},
+                "turbo": {"enabled": False}
+            }},
+        ]
+        self.assertEqual(
+            app_module.availability_counts(assets),
+            {"otc_assets": 3, "binary_pairs": 2, "turbo_pairs": 2}
+        )
+
+
 class CandleSnapshotCacheTests(unittest.TestCase):
     def test_identical_candles_have_identical_fingerprints(self):
         bars = [
