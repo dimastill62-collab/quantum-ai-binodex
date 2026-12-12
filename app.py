@@ -257,7 +257,12 @@ def status():
     result = {
         "service": "QUANTUM AI Binarium",
         "provider": "Binarium direct API",
-        "key_required": False
+        "key_required": False,
+        "execution": {
+            "enabled": False,
+            "mode": "read_only",
+            "reason": "Order placement is not implemented. DEMO-only execution remains disabled until wallet/account selection and authenticated request behavior are verified."
+        }
     }
     try:
         pairs, available = available_binary_pairs()
@@ -266,7 +271,7 @@ def status():
             "venue_access": True,
             "total_pairs": len(pairs),
             "binary_pairs": len(available),
-            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
+            "message": f"Прямое подключение Binarium работает. Доступно бинарных инструментов: {len(available)}."
         })
     except Exception as exc:
         result.update({"connected": False, "venue_access": False, "message": str(exc)})
