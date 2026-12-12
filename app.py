@@ -912,6 +912,69 @@ def signal():
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
+
+def select_validated_direction(profile, walk_forward_results):
+    """Select BUY or SELL only after checking each side against its own WF folds."""
+    enriched = {}
+    for side_name, side_profile in profile.get("direction_profiles", {}).items():
+        side = dict(side_profile)
+        wf = walk_forward_results.get(side_name, {})
+        side["walk_forward_accuracy"] = wf.get("accuracy")
+        side["walk_forward_confidence_floor"] = wf.get("confidence_floor")
+        side["walk_forward_trades"] = wf.get("trades", 0)
+        side["walk_forward_folds_passed"] = wf.get("folds_passed", 0)
+        side["walk_forward_folds_total"] = wf.get("folds_total", 3)
+        side["walk_forward_fold_results"] = wf.get("fold_results", [])
+        side["qualified"] = bool(side.get("qualified") and wf.get("qualified"))
+        enriched[side_name] = side
+
+    if not enriched:
+        return profile
+
+    eligible = [side for side in enriched.values() if side.get("qualified")]
+
+    def evidence_quality(side):
+        floors = [
+            float(value) for value in (
+                side.get("test_confidence_floor"),
+                side.get("walk_forward_confidence_floor")
+            ) if value is not None
+        ]
+        conservative_floor = min(floors) if floors else 0.0
+        test_trades = int(side.get("test_trades", 0))
+        wf_trades = int(side.get("walk_forward_trades", 0))
+        return (
+            conservative_floor,
+            min(test_trades, wf_trades),
+            float(side.get("validation_confidence_floor") or 0.0),
+            float(side.get("test_accuracy") or 0.0)
+        )
+
+    selected = max(eligible or list(enriched.values()), key=evidence_quality)
+    result = dict(profile)
+    # Copy the chosen side's metrics to the top-level result while retaining
+    # aggregate BUY/SELL diagnostics and both fully evaluated side profiles.
+    side_fields = (
+        "selected_direction_label", "entry_mode", "fast", "slow", "momentum",
+        "trend_weight", "rsi_threshold", "rsi_weight", "min_adx", "min_score",
+        "min_gap_bps", "candle_weight", "validation_wins", "validation_losses",
+        "validation_trades", "validation_accuracy", "validation_lower_bound",
+        "validation_confidence_floor", "train_accuracy", "minimum_validation_trades",
+        "test_wins", "test_losses", "test_draws", "test_trades", "test_accuracy",
+        "test_confidence_floor", "required_accuracy", "minimum_test_trades",
+        "expiry_bars", "minimum_score", "minimum_adx", "test_start_index",
+        "validation_start_index", "walk_forward_accuracy",
+        "walk_forward_confidence_floor", "walk_forward_trades",
+        "walk_forward_folds_passed", "walk_forward_folds_total",
+        "walk_forward_fold_results", "qualified"
+    )
+    for field in side_fields:
+        if field in selected:
+            result[field] = selected[field]
+    result["direction_profiles"] = enriched
+    result["qualified"] = bool(selected.get("qualified"))
+    return result
+
 @app.get("/api/backtest/batch")
 def backtest_batch():
     """Run all supported expiries for one asset after fetching its candle history once."""
@@ -940,8 +1003,8 @@ def backtest_batch():
             try:
                 _, profile = optimize_strategy(closed_bars, expiry_bars)
                 wf_results = walk_forward_validate(closed_bars, expiry_bars)
+                profile = select_validated_direction(profile, wf_results)
                 selected_wf = wf_results.get(profile["selected_direction_label"], {})
-                profile["qualified"] = bool(profile["qualified"] and selected_wf.get("qualified"))
                 results.append({
                     "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
                     "wins": profile["test_wins"], "losses": profile["test_losses"],
@@ -1017,8 +1080,8 @@ def backtest():
             return jsonify({"error": "Некорректная экспирация."}), 400
         _, profile = optimize_strategy(closed_bars, expiry_bars)
         wf_results = walk_forward_validate(closed_bars, expiry_bars)
+        profile = select_validated_direction(profile, wf_results)
         selected_wf = wf_results.get(profile["selected_direction_label"], {})
-        profile["qualified"] = bool(profile["qualified"] and selected_wf.get("qualified"))
         return jsonify({
             "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
             "wins": profile["test_wins"], "losses": profile["test_losses"],
