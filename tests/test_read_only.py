@@ -221,5 +221,47 @@ class ExpiryInputTests(unittest.TestCase):
                 fetch.assert_not_called()
 
 
+
+class CatalogCacheTests(unittest.TestCase):
+    def setUp(self):
+        app_module.CATALOG_CACHE.update({"at": 0.0, "rows": None})
+
+    def test_catalog_is_cached_for_short_ttl(self):
+        payload = {"data": [{"id": 7, "code": "OTC_TEST"}]}
+        with patch.object(app_module, "binarium_get", return_value=payload) as provider, \
+             patch.object(app_module.time, "monotonic", side_effect=[100.0, 101.0]):
+            first = app_module.get_pairs()
+            second = app_module.get_pairs()
+        self.assertEqual(first, second)
+        provider.assert_called_once()
+
+    def test_catalog_cache_returns_copies(self):
+        app_module.CATALOG_CACHE.update({
+            "at": app_module.time.monotonic(),
+            "rows": [{"id": 7, "code": "OTC_TEST"}]
+        })
+        first = app_module.get_pairs()
+        first[0]["name"] = "mutated"
+        second = app_module.get_pairs()
+        self.assertNotIn("name", second[0])
+
+
+class ResponseSecurityHeaderTests(unittest.TestCase):
+    def setUp(self):
+        app_module.app.config.update(TESTING=True)
+        self.client = app_module.app.test_client()
+
+    def test_api_responses_have_security_and_no_store_headers(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
+        self.assertEqual(response.headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
+
+    def test_api_responses_are_not_cached_by_browsers(self):
+        with patch.object(app_module, "available_binary_pairs", return_value=([], [])):
+            response = self.client.get("/api/status")
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
 if __name__ == "__main__":
     unittest.main()
