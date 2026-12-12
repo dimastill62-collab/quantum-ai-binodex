@@ -109,3 +109,14 @@ GitHub Actions run #11 for commit `5084ca0aad7c047dd8b0011c85077a1b4071c7a9` com
 Candle normalization now rejects non-finite OHLC prices, impossible high/low ranges, and non-positive or non-finite timestamps. ISO-8601 timestamps without an explicit timezone are interpreted as UTC rather than inheriting the host machine timezone, preventing deployment-region-dependent candle shifts.
 
 Unit tests cover NaN/Infinity prices, impossible OHLC ranges, naive ISO timestamps, and invalid timestamps. GitHub Actions run #20 for commit `0f82c1ed560ba42a8cade781dbf61909bccb9add` passed. The timestamp-normalization changes in commits `f62b6d5edbf52d66f74709c668036a5072bdd983` and `1f555bc432f8c933a871cdcec15b68c42d143917` also passed CI (runs #21 and #23 respectively).
+
+
+
+
+## Official order terminology cross-check (2026-12-12)
+
+The official Binarium Client Agreement identifies the two user-authorized order directions as CALL (buy an option) and PUT (sell an option):
+
+- https://binarium.com/main/client-agreement
+
+This is contractual/user-facing terminology only. It does not specify the RPC `kind` enum, protobuf/JSON serialization, wallet selector, or server-side account-routing behavior. Therefore it must not be used as a substitute for capturing and validating the actual DEMO request. The execution gate remains closed.
