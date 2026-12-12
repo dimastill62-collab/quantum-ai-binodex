@@ -1,3 +1,4 @@
+import hashlib
 import os
 import time
 import requests
@@ -697,6 +698,19 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     })
     return closes, primary
 
+def candle_snapshot_signature(bars):
+    """Fingerprint every closed OHLC candle for safe result-cache invalidation."""
+    digest = hashlib.blake2b(digest_size=16)
+    for bar in bars:
+        row = (
+            int(bar["time"]), float(bar["open"]), float(bar["high"]),
+            float(bar["low"]), float(bar["close"])
+        )
+        digest.update(repr(row).encode("ascii"))
+        digest.update(b"\\n")
+    return digest.hexdigest()
+
+
 def wilson_lower_bound(wins, total, z=1.96):
     """95% Wilson lower confidence bound for a measured hit rate."""
     if total <= 0:
@@ -728,8 +742,7 @@ def walk_forward_validate(bars, expiry_bars=1):
             for side in ("BUY", "SELL")
         }
 
-    cache_key = (len(bars), bars[0]["time"], bars[-1]["time"],
-                 bars[-1]["close"], expiry_bars)
+    cache_key = (len(bars), candle_snapshot_signature(bars), expiry_bars)
     cached = WALK_FORWARD_CACHE.get(cache_key)
     now_mono = time.monotonic()
     if cached and now_mono - cached[0] < 300:
@@ -1086,8 +1099,7 @@ def backtest_batch():
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
         snapshot = (
             symbol, actual_tf, category, len(closed_bars),
-            closed_bars[-1]["time"] if closed_bars else None,
-            closed_bars[-1]["close"] if closed_bars else None
+            candle_snapshot_signature(closed_bars)
         )
         cached = BATCH_BACKTEST_CACHE.get(snapshot)
         if cached and now - cached[0] < seconds:
