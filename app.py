@@ -198,8 +198,6 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
         result = candles[-limit:]
         if actual_tf != timeframe:
             ASSET_MIN_INTERVAL[asset_id] = max(ASSET_MIN_INTERVAL.get(asset_id, 0), seconds)
-        elif asset_id not in ASSET_MIN_INTERVAL:
-            ASSET_MIN_INTERVAL[asset_id] = seconds
         if len(ASSET_MIN_INTERVAL) > 1000:
             ASSET_MIN_INTERVAL.clear()
         CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
