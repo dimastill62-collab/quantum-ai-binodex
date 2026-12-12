@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QUANTUM AI · BinoDex</title>
+<title>QUANTUM AI · Binarium</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#080d16;--panel:#101a29;--line:#22334a;--muted:#91a4bd;--cyan:#50d5ff;--green:#32d69a;--red:#ff667c}
@@ -18,17 +18,17 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 @media(max-width:850px){.grid{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}.controls button{grid-column:span 1}#chart{height:340px}}
 </style></head>
 <body>
-<header><div class="brand">QUANTUM <span>AI</span> / BINODEX</div><div class="status" id="conn">Проверка подключения…</div></header>
-<main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах BinoDex.</div>
+<header><div class="brand">QUANTUM <span>AI</span> / BINARIUM</div><div class="status" id="conn">Проверка подключения…</div></header>
+<main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах Binarium.</div>
 <div class="grid"><section class="panel">
-<div class="chart-head"><b>График цены</b><span class="tag" id="source">BinoDex · DIRECT API</span></div>
-<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option><option value="1h">1 час</option></select><select id="expiry" aria-label="Экспирация"><option value="1">Экспирация: 1 свеча</option><option value="2">Экспирация: 2 свечи</option><option value="3">Экспирация: 3 свечи</option><option value="5">Экспирация: 5 свечей</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ 135 × 4 ЭКСПИРАЦИИ</button></div>
-<div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам BinoDex без API-ключа.</div>
+<div class="chart-head"><b>График цены</b><span class="tag" id="source">Binarium · DIRECT API</span></div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option></select><select id="expiry" aria-label="Экспирация"><option value="1">Экспирация: 1 свеча</option><option value="2">Экспирация: 2 свечи</option><option value="3">Экспирация: 3 свечи</option><option value="5">Экспирация: 5 свечей</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ 135 × 4 ЭКСПИРАЦИИ</button></div>
+<div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам Binarium без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
 <div class="metrics"><div class="metric"><small>Текущая цена</small><b id="price">—</b></div><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 9</small><b id="ema9">—</b></div><div class="metric"><small>EMA 21</small><b id="ema21">—</b></div><div class="metric"><small>ADX 14 · сила тренда</small><b id="adx">—</b></div></div>
-<div class="notice" id="message">Прямое подключение к BinoDex. Дополнительный API-ключ не требуется.</div><div class="notice" id="backtestResult">Историческая проверка: нажмите «ТЕСТ ТОЧНОСТИ».</div><div class="notice" id="massResult">Массовый тест проверяет все доступные инструменты на выбранном таймфрейме и четыре экспирации: 1, 2, 3 и 5 свечей.</div></aside></div>
-<div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках BinoDex.</div>
+<div class="notice" id="message">Прямое подключение к Binarium. Дополнительный API-ключ не требуется.</div><div class="notice" id="backtestResult">Историческая проверка: нажмите «ТЕСТ ТОЧНОСТИ».</div><div class="notice" id="massResult">Массовый тест проверяет все доступные инструменты на выбранном таймфрейме и четыре экспирации: 1, 2, 3 и 5 свечей.</div></aside></div>
+<div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках Binarium.</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);let chart,candleSeries,marketSymbols=[];
@@ -47,31 +47,31 @@ function queryFor(symbol,tf,limit){
 async function boot(){
  const sel=$('asset');
  try{
-  $('conn').textContent='● Подключаю BinoDex…';
+  $('conn').textContent='● Подключаю Binarium…';
   const data=await get('/api/bootstrap');
-  $('conn').textContent='● BinoDex API подключён';
+  $('conn').textContent='● Binarium API подключён';
   $('message').textContent=data.message;
   sel.innerHTML='';
   marketSymbols=data.symbols||[];
-  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.symbol+' · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
-  if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено инструментов: '+data.count+'. Источник: BinoDex.';await loadData()}
-  else {sel.innerHTML='<option value="">Нет доступных бинарных инструментов</option>';$('message').textContent='BinoDex подключён, но не вернул доступных бинарных инструментов.'}
+  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.name+' · OTC · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
+  if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено OTC-инструментов: '+data.count+'. Источник: Binarium.';await loadData()}
+  else {sel.innerHTML='<option value="">Нет доступных бинарных инструментов</option>';$('message').textContent='Binarium подключён, но не вернул доступных бинарных инструментов.'}
  }catch(e){
   sel.innerHTML='<option value="">Ошибка загрузки списка активов</option>';
   $('conn').textContent='● Источник не подключён';
-  $('message').textContent='Не удалось загрузить каталог BinoDex: '+e.message;
+  $('message').textContent='Не удалось загрузить каталог Binarium: '+e.message;
   $('message').classList.add('error');
-  $('chartmsg').textContent='Проверьте доступность API BinoDex и обновите страницу.';
+  $('chartmsg').textContent='Проверьте доступность API Binarium и обновите страницу.';
  }
 }
 async function loadData(){
  const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
- $('load').disabled=true;$('message').textContent='Загружаю реальные свечи BinoDex и рассчитываю сигнал…';$('selected').textContent=symbol;
+ $('load').disabled=true;$('message').textContent='Загружаю реальные свечи Binarium и рассчитываю сигнал…';$('selected').textContent=symbol;
  try{
   const s=await get(queryFor(symbol,tf,0));
   const bars=(s.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
   if(!bars.length)throw Error('Для этого инструмента и таймфрейма свечи не получены.');
-  candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей BinoDex · таймфрейм '+tf;
+  candleSeries.setData(bars);$('chartmsg').textContent=bars.length+' свечей Binarium · таймфрейм '+tf;
   if(s.status!=='QUALIFIED'){
    $('direction').textContent='НЕТ СИГНАЛА';$('direction').className='direction NEUTRAL';
    $('score').textContent='Требование: ≥80% · тест: '+(s.test_accuracy??'—')+'% · сделок: '+(s.test_trades??0);
@@ -83,13 +83,13 @@ async function loadData(){
    $('price').textContent=Number(s.price).toPrecision(8);$('rsi').textContent=s.rsi??'—';$('ema9').textContent=s.ema9;$('ema21').textContent=s.ema21;$('adx').textContent=s.adx==null?'—':Number(s.adx).toFixed(2)+' / '+(s.strategy?.minimum_adx??'—');
    $('message').textContent=s.note||'Сигнал прошёл контроль качества 80%.';
   }
-  $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥80%';
+  $('message').classList.remove('error');$('source').textContent='Binarium · REAL DATA · FILTER ≥80%';
  }catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.';$('direction').textContent='НЕТ ДАННЫХ';$('direction').className='direction NEUTRAL';$('score').textContent='Сигнал не рассчитан'}
  finally{$('load').disabled=false}
 }
 async function runBacktest(){
  const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
- const b=$('backtest');b.disabled=true;$('backtestResult').textContent='Проверяю сигналы на закрытых исторических свечах BinoDex…';
+ const b=$('backtest');b.disabled=true;$('backtestResult').textContent='Проверяю сигналы на закрытых исторических свечах Binarium…';
  try{
   const opt=$('asset').selectedOptions[0],category=opt?.dataset.category||'';
   const url='/api/backtest?symbol='+encodeURIComponent(symbol)+'&tf='+encodeURIComponent(tf)+'&category='+encodeURIComponent(category)+'&expiry='+encodeURIComponent($('expiry').value);
