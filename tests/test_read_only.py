@@ -83,5 +83,29 @@ class CandleSnapshotCacheTests(unittest.TestCase):
         )
 
 
+class CandleNormalizationTests(unittest.TestCase):
+    def test_compact_rows_discards_non_finite_prices(self):
+        payload = {"data": [
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 200, "open": 1, "high": float("nan"), "low": 0.5, "close": 1.5},
+            {"time": 300, "open": 1, "high": float("inf"), "low": 0.5, "close": 1.5},
+        ]}
+        self.assertEqual(
+            app_module.compact_rows(payload),
+            [{"time": 100, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}]
+        )
+
+    def test_compact_rows_discards_impossible_ohlc_ranges(self):
+        payload = {"data": [
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 200, "open": 2, "high": 1.5, "low": 0.5, "close": 1.2},
+            {"time": 300, "open": 1, "high": 2, "low": 1.1, "close": 1.5},
+        ]}
+        self.assertEqual(
+            app_module.compact_rows(payload),
+            [{"time": 100, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
