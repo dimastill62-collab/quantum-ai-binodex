@@ -51,5 +51,37 @@ class ReadOnlyExecutionTests(unittest.TestCase):
                 )
 
 
+class CandleSnapshotCacheTests(unittest.TestCase):
+    def test_identical_candles_have_identical_fingerprints(self):
+        bars = [
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 200, "open": 1.5, "high": 2.5, "low": 1, "close": 2},
+        ]
+        self.assertEqual(
+            app_module.candle_snapshot_signature(bars),
+            app_module.candle_snapshot_signature([dict(row) for row in bars])
+        )
+
+    def test_internal_ohlc_revision_changes_fingerprint(self):
+        bars = [
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 200, "open": 1.5, "high": 2.5, "low": 1, "close": 2},
+        ]
+        revised = [dict(row) for row in bars]
+        revised[0]["high"] = 2.1
+        self.assertNotEqual(
+            app_module.candle_snapshot_signature(bars),
+            app_module.candle_snapshot_signature(revised)
+        )
+
+    def test_timestamp_revision_changes_fingerprint(self):
+        bars = [{"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5}]
+        revised = [dict(bars[0], time=101)]
+        self.assertNotEqual(
+            app_module.candle_snapshot_signature(bars),
+            app_module.candle_snapshot_signature(revised)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
