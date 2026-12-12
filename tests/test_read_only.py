@@ -284,5 +284,22 @@ class CandleLimitInputTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 fetch.assert_not_called()
 
+
+class ClosedCandleFilterTests(unittest.TestCase):
+    def test_only_fully_closed_candles_are_used(self):
+        bars = [
+            {"time": 100, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 160, "open": 1.5, "high": 2, "low": 1, "close": 1.8},
+            {"time": 220, "open": 1.8, "high": 2.2, "low": 1.7, "close": 2.0},
+        ]
+        self.assertEqual(
+            [bar["time"] for bar in app_module.closed_candles(bars, "1m", now=220)],
+            [100, 160]
+        )
+
+    def test_closed_candle_filter_rejects_unknown_timeframe(self):
+        with self.assertRaises(ValueError):
+            app_module.closed_candles([], "unknown", now=1000)
+
 if __name__ == "__main__":
     unittest.main()
