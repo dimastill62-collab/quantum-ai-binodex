@@ -62,15 +62,21 @@ def public_symbol_rows(available):
         profitability = p.get("profitability") or {}
         binary = profitability.get("binary") or {}
         turbo = profitability.get("turbo") or {}
+        binary_enabled = flag_is_true(binary.get("enabled"))
+        turbo_enabled = flag_is_true(turbo.get("enabled"))
+        selected_mode = "binary" if binary_enabled else ("turbo" if turbo_enabled else None)
+        selected_profitability = binary if selected_mode == "binary" else turbo
+        current_payout = selected_profitability.get("current") if selected_profitability else None
         rows.append({
             "symbol": str(p["id"]),
             "name": p.get("name") or p.get("code") or str(p["id"]),
             "label": p.get("name") or p.get("code") or str(p["id"]),
             "category": str(p.get("category") or ""),
             "isOTC": True,
-            "payout": round(float(binary.get("current") or turbo.get("current") or 0) * 100),
-            "binary_enabled": flag_is_true(binary.get("enabled")),
-            "turbo_enabled": flag_is_true(turbo.get("enabled")),
+            "mode": selected_mode,
+            "payout": round(float(current_payout or 0) * 100),
+            "binary_enabled": binary_enabled,
+            "turbo_enabled": turbo_enabled,
             "code": p.get("code", "")
         })
     return rows
@@ -179,11 +185,12 @@ def bootstrap():
             "connected": True,
             "venue_access": True,
             "total_pairs": len(pairs),
+            "otc_assets": len(available),
             "binary_pairs": len(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
             "source": "Binarium direct API",
-            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
+            "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
         })
     except Exception as exc:
         return jsonify({"connected": False, "error": str(exc), "message": str(exc)}), 503
