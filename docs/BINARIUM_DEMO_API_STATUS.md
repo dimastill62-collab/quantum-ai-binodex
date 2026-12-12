@@ -127,3 +127,8 @@ This is contractual/user-facing terminology only. It does not specify the RPC `k
 The public OTC catalog parser now skips malformed/non-object rows, rejects missing or non-numeric/non-positive asset IDs, and safely checks the nested profitability structure before treating an instrument as binary- or turbo-enabled. Payout conversion now returns zero for invalid, NaN, or infinite values instead of allowing a malformed catalog field to break the entire symbols/bootstrap response.
 
 New unit tests cover malformed catalog rows and invalid payout values. Both GitHub Actions runs for commit `c2b955adc8537ea72d3caf53a8af188290146441` completed successfully, including the full unittest command.
+
+
+## Backtest metric-label correction (2026-12-12)
+
+The previous response exposed the validation hit rate a second time as `train_accuracy`. That label was misleading: the initial chronological segment is used to seed indicators, while parameter candidates are evaluated on the validation segment and then measured on the later untouched holdout. The API now returns `train_accuracy: null` (no training hit rate is computed) and reports the warmup, validation, and test bar counts separately. The signal explanation and batch method label now describe these segments accurately. This changes reporting only; the 80% qualification and minimum-trade gates are unchanged.
