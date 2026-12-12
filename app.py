@@ -41,12 +41,24 @@ def binarium_get(path, params=None, timeout=25):
         raise RuntimeError(str(payload.get("error")))
     return payload
 
+CATALOG_CACHE_TTL = 15
+CATALOG_CACHE = {"at": 0.0, "rows": None}
+
+
 def get_pairs():
+    """Cache the public asset catalog briefly to avoid duplicate upstream calls."""
+    now = time.monotonic()
+    cached_rows = CATALOG_CACHE.get("rows")
+    if cached_rows is not None and now - CATALOG_CACHE.get("at", 0.0) < CATALOG_CACHE_TTL:
+        return [dict(row) if isinstance(row, dict) else row for row in cached_rows]
+
     payload = binarium_get("/assets", params={"pagination[limit]": 250, "pagination[offset]": 0})
     rows = payload.get("data", []) if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         raise RuntimeError("Неизвестный формат каталога Binarium /assets.")
-    return rows
+    CATALOG_CACHE["at"] = now
+    CATALOG_CACHE["rows"] = [dict(row) if isinstance(row, dict) else row for row in rows]
+    return [dict(row) if isinstance(row, dict) else row for row in rows]
 
 def flag_is_true(value, default=False):
     if value is None:
@@ -279,6 +291,17 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
     if last_detail_error:
         raise last_detail_error
     return [], timeframe
+
+@app.after_request
+def add_response_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 @app.get("/")
 def index():
