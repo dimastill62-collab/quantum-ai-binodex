@@ -303,5 +303,40 @@ class ClosedCandleFilterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app_module.closed_candles([], "unknown", now=1000)
 
+
+class OTCAssetGuardTests(unittest.TestCase):
+    def setUp(self):
+        app_module.app.config.update(TESTING=True)
+        self.client = app_module.app.test_client()
+        self.available = [{
+            "id": 123,
+            "code": "OTC_ALLOWED",
+            "enabled": True,
+            "profitability": {"binary": {"enabled": True}}
+        }]
+
+    def test_only_catalogued_otc_assets_reach_candle_provider(self):
+        routes = (
+            "/api/candles?symbol=999&limit=300",
+            "/api/signal?symbol=999&tf=1m&expiry=1",
+            "/api/backtest?symbol=999&tf=1m&expiry=1",
+            "/api/backtest/batch?symbol=999&tf=1m",
+        )
+        with patch.object(app_module, "available_binary_pairs", return_value=(self.available, self.available)), \
+             patch.object(app_module, "fetch_candles") as fetch:
+            for path in routes:
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 400)
+            fetch.assert_not_called()
+
+    def test_catalogued_otc_asset_passes_symbol_validation(self):
+        with patch.object(app_module, "available_binary_pairs", return_value=(self.available, self.available)):
+            self.assertEqual(app_module.validate_otc_symbol("123"), "123")
+
+    def test_non_numeric_symbol_is_rejected(self):
+        with self.assertRaises(ValueError):
+            app_module.validate_otc_symbol("OTC_ALLOWED")
+
 if __name__ == "__main__":
     unittest.main()
