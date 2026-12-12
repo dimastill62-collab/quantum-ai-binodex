@@ -51,6 +51,30 @@ class ReadOnlyExecutionTests(unittest.TestCase):
                 )
 
 
+class CatalogParsingTests(unittest.TestCase):
+    def test_malformed_catalog_rows_are_ignored(self):
+        rows = [
+            None,
+            {"id": "not-an-id", "code": "OTC_BAD", "enabled": True,
+             "profitability": {"binary": {"enabled": True}}},
+            {"id": 12, "code": None, "enabled": True,
+             "profitability": {"binary": {"enabled": True}}},
+            {"id": 13, "code": "OTC_GOOD", "enabled": True,
+             "profitability": {"binary": {"enabled": True}}},
+            {"id": 14, "code": "OTC_BAD_MODE", "enabled": True,
+             "profitability": "invalid"},
+        ]
+        with patch.object(app_module, "get_pairs", return_value=rows):
+            _, available = app_module.available_binary_pairs()
+        self.assertEqual([row["id"] for row in available], [13])
+
+    def test_non_finite_or_invalid_payout_is_reported_as_zero(self):
+        self.assertEqual(app_module.payout_percent(float("nan")), 0)
+        self.assertEqual(app_module.payout_percent(float("inf")), 0)
+        self.assertEqual(app_module.payout_percent("not-a-number"), 0)
+        self.assertEqual(app_module.payout_percent(0.87), 87)
+
+
 class AvailabilityCountTests(unittest.TestCase):
     def test_binary_and_turbo_counts_are_separate(self):
         assets = [
