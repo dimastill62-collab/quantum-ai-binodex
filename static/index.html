@@ -22,7 +22,7 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 <main class="wrap"><h1>AI MARKET <em>TERMINAL</em></h1><div class="sub">Сигналы BUY/SELL и проверка стратегии на исторических свечах Binarium.</div>
 <div class="grid"><section class="panel">
 <div class="chart-head"><b>График цены</b><span class="tag" id="source">Binarium · DIRECT API</span></div>
-<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option></select><select id="expiry" aria-label="Экспирация"><option value="1">Экспирация: 1 свеча</option><option value="2">Экспирация: 2 свечи</option><option value="3">Экспирация: 3 свечи</option><option value="5">Экспирация: 5 свечей</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ 135 × 4 ЭКСПИРАЦИИ</button></div>
+<div class="controls"><select id="asset"><option value="">Загрузка списка активов…</option></select><select id="tf"><option value="15s">15 секунд</option><option value="30s">30 секунд</option><option value="1m" selected>1 минута</option><option value="2m">2 минуты</option><option value="5m">5 минут</option><option value="10m">10 минут</option><option value="15m">15 минут</option><option value="30m">30 минут</option></select><select id="expiry" aria-label="Экспирация"><option value="1">Экспирация: 1 свеча</option><option value="2">Экспирация: 2 свечи</option><option value="3">Экспирация: 3 свечи</option><option value="5">Экспирация: 5 свечей</option></select><button id="load">ПОЛУЧИТЬ СИГНАЛ</button><button id="backtest" type="button">ТЕСТ ТОЧНОСТИ</button><button id="mass" type="button">ТЕСТ ВСЕХ OTC × 4 ЭКСПИРАЦИИ</button></div>
 <div id="chart"></div><div class="bottom" id="chartmsg">График строится по закрытым свечам Binarium без API-ключа.</div>
 </section>
 <aside class="panel"><div class="muted">AI SIGNAL / ТЕКУЩИЙ ПРОГНОЗ</div><div class="signal"><div class="tag" id="selected">ИНСТРУМЕНТ НЕ ВЫБРАН</div><div class="direction NEUTRAL" id="direction">—</div><div class="muted" id="score">Ожидание анализа</div></div>
@@ -53,9 +53,9 @@ async function boot(){
   $('message').textContent=data.message;
   sel.innerHTML='';
   marketSymbols=data.symbols||[];
-  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.name+' · OTC · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
+  marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.name+' · OTC · '+(x.mode==='binary'?'BINARY':(x.mode==='turbo'?'TURBO':'НЕДОСТУПНО'))+' · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
   if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Загружено OTC-инструментов: '+data.count+'. Источник: Binarium.';await loadData()}
-  else {sel.innerHTML='<option value="">Нет доступных бинарных инструментов</option>';$('message').textContent='Binarium подключён, но не вернул доступных бинарных инструментов.'}
+  else {sel.innerHTML='<option value="">Нет доступных OTC-инструментов</option>';$('message').textContent='Binarium подключён, но не вернул доступных OTC-инструментов.'}
  }catch(e){
   sel.innerHTML='<option value="">Ошибка загрузки списка активов</option>';
   $('conn').textContent='● Источник не подключён';
