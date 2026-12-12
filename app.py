@@ -152,7 +152,7 @@ BATCH_BACKTEST_CACHE = {}
 
 
 def fetch_candles(symbol, timeframe, limit=300, category=None):
-    """Fetch real Binarium candles, falling back only to a coarser native interval."""
+    """Fetch real Binarium candles, retrying shorter windows before coarser detail."""
     if timeframe not in TIMEFRAMES or timeframe not in BINARIUM_INTERVALS:
         raise ValueError("Неподдерживаемый таймфрейм Binarium.")
     try:
@@ -165,47 +165,62 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
     if cached and now_mono - cached[0] < TIMEFRAMES[cached[2]]:
         return [dict(row) for row in cached[1]], cached[2]
 
-    # OTC assets can impose different minimum quote detail. Try requested detail
-    # first, then coarser native intervals; never fabricate finer candles.
     minimum_seconds = max(TIMEFRAMES[timeframe], ASSET_MIN_INTERVAL.get(asset_id, 0))
     candidates = [name for name, seconds in sorted(TIMEFRAMES.items(), key=lambda item: item[1])
                   if seconds >= minimum_seconds]
+    # Some Binarium OTC instruments reject a long history window even when
+    # the requested candle interval itself is supported. Retry shorter windows
+    # at the same native detail before moving to a coarser interval.
+    request_limits = []
+    for value in (limit, min(limit, 300), min(limit, 120)):
+        value = max(30, int(value))
+        if value not in request_limits:
+            request_limits.append(value)
+
     from datetime import datetime, timezone, timedelta
     last_detail_error = None
     for actual_tf in candidates:
         seconds = TIMEFRAMES[actual_tf]
-        now = datetime.now(timezone.utc)
-        start = now - timedelta(seconds=seconds * (limit + 5))
-        params = {
-            "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "detalization": BINARIUM_INTERVALS[actual_tf]
-        }
-        try:
-            payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
-        except requests.HTTPError as exc:
-            body = exc.response.text if exc.response is not None else str(exc)
-            if exc.response is not None and exc.response.status_code == 400 and "Quote detalization too high" in body:
-                last_detail_error = exc
-                app.logger.info("Binarium asset %s rejects %s detail; trying coarser interval", asset_id, actual_tf)
+        for request_limit in request_limits:
+            now = datetime.now(timezone.utc)
+            start = now - timedelta(seconds=seconds * (request_limit + 5))
+            params = {
+                "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                "detalization": BINARIUM_INTERVALS[actual_tf]
+            }
+            try:
+                payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
+            except requests.HTTPError as exc:
+                body = exc.response.text if exc.response is not None else str(exc)
+                if exc.response is not None and exc.response.status_code == 400 and "Quote detalization too high" in body:
+                    last_detail_error = exc
+                    app.logger.info(
+                        "Binarium asset %s rejects %s detail for %s bars; retrying shorter history",
+                        asset_id, actual_tf, request_limit
+                    )
+                    continue
+                raise
+            candles = compact_rows(payload)
+            if not candles:
+                app.logger.info("Binarium asset %s returned no candles for %s (%s bars)", asset_id, actual_tf, request_limit)
                 continue
-            raise
-        candles = compact_rows(payload)
-        if not candles:
-            return [], actual_tf
-        current_epoch = int(time.time())
-        candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
-        result = candles[-limit:]
-        if actual_tf != timeframe:
-            ASSET_MIN_INTERVAL[asset_id] = max(ASSET_MIN_INTERVAL.get(asset_id, 0), seconds)
-        if len(ASSET_MIN_INTERVAL) > 1000:
-            ASSET_MIN_INTERVAL.clear()
-        CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
-        if len(CANDLE_CACHE) > 500:
-            CANDLE_CACHE.clear()
-        if actual_tf != timeframe:
-            app.logger.info("Binarium asset %s: requested %s, using supported native interval %s", asset_id, timeframe, actual_tf)
-        return result, actual_tf
+            current_epoch = int(time.time())
+            candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
+            result = candles[-min(limit, request_limit):]
+            if actual_tf != timeframe:
+                ASSET_MIN_INTERVAL[asset_id] = max(ASSET_MIN_INTERVAL.get(asset_id, 0), seconds)
+            if len(ASSET_MIN_INTERVAL) > 1000:
+                ASSET_MIN_INTERVAL.clear()
+            CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
+            if len(CANDLE_CACHE) > 500:
+                CANDLE_CACHE.clear()
+            if actual_tf != timeframe or request_limit < limit:
+                app.logger.info(
+                    "Binarium asset %s: requested %s/%s bars, using %s/%s bars",
+                    asset_id, timeframe, limit, actual_tf, len(result)
+                )
+            return result, actual_tf
     if last_detail_error:
         raise last_detail_error
     return [], timeframe
