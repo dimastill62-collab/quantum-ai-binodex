@@ -760,6 +760,7 @@ def analyze_direction(bars, expiry_bars=1):
     for side_name, side_profile in direction_profiles.items():
         wf = walk_forward.get(side_name, {})
         side_profile["walk_forward_accuracy"] = wf.get("accuracy")
+        side_profile["walk_forward_confidence_floor"] = wf.get("confidence_floor")
         side_profile["walk_forward_trades"] = wf.get("trades", 0)
         side_profile["walk_forward_folds_passed"] = wf.get("folds_passed", 0)
         side_profile["walk_forward_folds_total"] = wf.get("folds_total", 3)
@@ -794,7 +795,25 @@ def analyze_direction(bars, expiry_bars=1):
         item for item in evaluated
         if item[0]["qualified"] and item[7]
     ]
-    chosen = qualified_setups[0] if qualified_setups else None
+    # If both directions qualify, prefer the profile with the stronger
+    # conservative evidence across the untouched holdout and walk-forward
+    # folds. This avoids an implicit BUY-first bias from dictionary order.
+    def setup_quality(item):
+        profile, _side_name, _direction, score, _rv, _fast, _slow, _setup = item
+        test_floor = profile.get("test_confidence_floor")
+        wf_floor = profile.get("walk_forward_confidence_floor")
+        evidence = [
+            float(value) for value in (test_floor, wf_floor)
+            if value is not None
+        ]
+        conservative_floor = min(evidence) if evidence else 0.0
+        return (
+            conservative_floor,
+            min(int(profile.get("test_trades", 0)),
+                int(profile.get("walk_forward_trades", 0))),
+            abs(float(score))
+        )
+    chosen = max(qualified_setups, key=setup_quality) if qualified_setups else None
     if chosen:
         p, side_name, direction, score, rv, e_fast, e_slow, _ = chosen
         return {
