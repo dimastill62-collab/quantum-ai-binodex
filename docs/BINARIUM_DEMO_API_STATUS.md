@@ -64,3 +64,14 @@ Keep order placement disabled until all of the following are established:
 - A minimal DEMO-only test is explicitly approved and verified by reading the resulting trade history and DEMO balance.
 
 Never put browser cookies, JWTs, authorization headers, or session credentials in source control or logs. Use a secure secret store if authenticated access is later implemented.
+
+
+## Additional observations from the browser session (2026-12-12)
+
+The observed request `PATCH /api/v1/users/self/wallets/{wallet_id}` returned a wallet object with a numeric `type` value of `1`, a zero `balance`, and a separate nonzero `demoBalance`. This is evidence that the wallet resource can expose both balance fields at once; it is **not** evidence that the wallet is currently selected for DEMO trading. Do not treat `demoBalance` as proof of the active account or infer the order-routing target from this response.
+
+The observed `v1.Profile.GetProfile` response contained profile details and no active trading-account selector. The frontend helper exported as `getUserCurrentAccountType` was traced to a function that ranks the user's account loyalty tier (Start, Standard, Business, Premium, VIP) using `points` and `minPoints`; it is not the DEMO/REAL selector.
+
+The frontend setting `openDemoWalletOnStart` is set when `terminalService.shouldOpenDemoOnStart()` returns true. The observed fragment only shows startup behavior and does not establish how the active wallet is selected or how an order is routed.
+
+These observations narrow the investigation but do not change the enablement requirements above. The next useful source is the complete public frontend JavaScript bundle, searched locally for the implementations of `shouldOpenDemoOnStart`, wallet-selection actions/getters, the demo queue branch, and the `BuyOption` serializer. No credentials, cookies, tokens, or HAR export are needed.
