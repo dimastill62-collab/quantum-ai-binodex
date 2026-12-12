@@ -55,31 +55,52 @@ def flag_is_true(value, default=False):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
 
+def mode_enabled(pair, mode):
+    profitability = pair.get("profitability")
+    if not isinstance(profitability, dict):
+        return False
+    mode_data = profitability.get(mode)
+    return isinstance(mode_data, dict) and flag_is_true(mode_data.get("enabled"))
+
+
+def payout_percent(value):
+    try:
+        payout = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return round(payout * 100) if math.isfinite(payout) else 0
+
+
 def available_binary_pairs():
     pairs = get_pairs()
     # The scanner is deliberately OTC-only. Asset enabled means the instrument
     # is listed by Binarium; mode-specific availability is exposed separately.
-    available = [
-        p for p in pairs
-        if p.get("code", "").startswith("OTC_")
-        and flag_is_true(p.get("enabled"))
-        and p.get("id") is not None
-        and (
-            flag_is_true((p.get("profitability") or {}).get("binary", {}).get("enabled"))
-            or flag_is_true((p.get("profitability") or {}).get("turbo", {}).get("enabled"))
-        )
-    ]
-    available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
+    available = []
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        try:
+            asset_id = int(pair.get("id"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            asset_id > 0
+            and str(pair.get("code") or "").startswith("OTC_")
+            and flag_is_true(pair.get("enabled"))
+            and (mode_enabled(pair, "binary") or mode_enabled(pair, "turbo"))
+        ):
+            available.append(pair)
+    available.sort(key=lambda pair: (str(pair.get("name") or ""), int(pair["id"])))
     return pairs, available
+
 
 def availability_counts(available):
     """Count binary and turbo availability separately; an asset may support both."""
     binary_count = 0
     turbo_count = 0
     for pair in available:
-        profitability = pair.get("profitability") or {}
-        binary_count += int(flag_is_true((profitability.get("binary") or {}).get("enabled")))
-        turbo_count += int(flag_is_true((profitability.get("turbo") or {}).get("enabled")))
+        binary_count += int(mode_enabled(pair, "binary"))
+        turbo_count += int(mode_enabled(pair, "turbo"))
     return {
         "otc_assets": len(available),
         "binary_pairs": binary_count,
@@ -90,11 +111,14 @@ def availability_counts(available):
 def public_symbol_rows(available):
     rows = []
     for p in available:
-        profitability = p.get("profitability") or {}
-        binary = profitability.get("binary") or {}
-        turbo = profitability.get("turbo") or {}
-        binary_enabled = flag_is_true(binary.get("enabled"))
-        turbo_enabled = flag_is_true(turbo.get("enabled"))
+        profitability = p.get("profitability")
+        profitability = profitability if isinstance(profitability, dict) else {}
+        binary = profitability.get("binary")
+        turbo = profitability.get("turbo")
+        binary = binary if isinstance(binary, dict) else {}
+        turbo = turbo if isinstance(turbo, dict) else {}
+        binary_enabled = mode_enabled(p, "binary")
+        turbo_enabled = mode_enabled(p, "turbo")
         selected_mode = "binary" if binary_enabled else ("turbo" if turbo_enabled else None)
         selected_profitability = binary if selected_mode == "binary" else turbo
         current_payout = selected_profitability.get("current") if selected_profitability else None
@@ -105,7 +129,7 @@ def public_symbol_rows(available):
             "category": str(p.get("category") or ""),
             "isOTC": True,
             "mode": selected_mode,
-            "payout": round(float(current_payout or 0) * 100),
+            "payout": payout_percent(current_payout),
             "binary_enabled": binary_enabled,
             "turbo_enabled": turbo_enabled,
             "code": p.get("code", "")
