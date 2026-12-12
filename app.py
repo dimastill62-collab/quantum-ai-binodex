@@ -143,6 +143,9 @@ def aggregate_candles(candles, target_seconds):
 
 
 CANDLE_CACHE = {}
+# Remember the coarsest native detail required by each Binarium asset after
+# receiving the provider's explicit "Quote detalization too high" response.
+ASSET_MIN_INTERVAL = {}
 
 # Cache completed batch backtests for the same closed-candle snapshot.
 BATCH_BACKTEST_CACHE = {}
@@ -164,8 +167,9 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
 
     # OTC assets can impose different minimum quote detail. Try requested detail
     # first, then coarser native intervals; never fabricate finer candles.
+    minimum_seconds = max(TIMEFRAMES[timeframe], ASSET_MIN_INTERVAL.get(asset_id, 0))
     candidates = [name for name, seconds in sorted(TIMEFRAMES.items(), key=lambda item: item[1])
-                  if seconds >= TIMEFRAMES[timeframe]]
+                  if seconds >= minimum_seconds]
     from datetime import datetime, timezone, timedelta
     last_detail_error = None
     for actual_tf in candidates:
@@ -192,6 +196,9 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
         current_epoch = int(time.time())
         candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
         result = candles[-limit:]
+        ASSET_MIN_INTERVAL[asset_id] = max(ASSET_MIN_INTERVAL.get(asset_id, 0), seconds)
+        if len(ASSET_MIN_INTERVAL) > 1000:
+            ASSET_MIN_INTERVAL.clear()
         CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
         if len(CANDLE_CACHE) > 500:
             CANDLE_CACHE.clear()
