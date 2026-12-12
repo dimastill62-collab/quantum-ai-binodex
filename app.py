@@ -511,7 +511,11 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                                 losses += 1
                                                 fold_losses[fold_index] += 1
                                         trades = wins + losses
-                                        if trades < minimum_validation_trades:
+                                        # Require meaningful observations in every chronological
+                                        # validation slice; do not let an empty/weak slice disappear
+                                        # from the stability score.
+                                        fold_trades = [fold_wins[j] + fold_losses[j] for j in range(3)]
+                                        if trades < minimum_validation_trades or any(n < 5 for n in fold_trades):
                                             continue
                                         p = wins / trades
                                         candidates[selected_direction].append({
@@ -531,9 +535,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                                 for j in range(3)
                                             ],
                                             "validation_stability_floor": min(
-                                                [fold_wins[j] / (fold_wins[j] + fold_losses[j])
-                                                 for j in range(3) if fold_wins[j] + fold_losses[j] >= 3],
-                                                default=0.0
+                                                fold_wins[j] / fold_trades[j] for j in range(3)
                                             )
                                         })
 
@@ -548,7 +550,7 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
         best_validation = max(x["validation_lower_bound"] for x in pool)
         competitive = [x for x in pool if x["validation_lower_bound"] >= best_validation - 0.05]
         best = max(competitive, key=lambda x: (
-            0.65 * x["validation_lower_bound"] + 0.35 * x["validation_stability_floor"],
+            0.50 * x["validation_lower_bound"] + 0.50 * x["validation_stability_floor"],
             x["validation_lower_bound"], x["validation_accuracy"], x["validation_trades"]
         ))
         wins = losses = draws = 0
