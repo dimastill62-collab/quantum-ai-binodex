@@ -1057,6 +1057,9 @@ def signal():
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
         expiry_bars = parse_expiry(request.args.get("expiry", "1"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
@@ -1241,6 +1244,9 @@ def backtest():
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
         expiry_bars = parse_expiry(request.args.get("expiry", "1"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
         bars, actual_tf = fetch_candles(symbol, tf, 900, category)
         seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
