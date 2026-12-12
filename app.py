@@ -704,7 +704,11 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "test_confidence_floor": round(wilson_lower_bound(wins, tested) * 100, 2) if tested else None,
             "validation_accuracy": round(best["validation_accuracy"] * 100, 2),
             "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
-            "train_accuracy": round(best["validation_accuracy"] * 100, 2),
+            # The initial segment seeds indicators only; no training hit rate is computed.
+            "train_accuracy": None,
+            "warmup_bars": validation_start,
+            "validation_bars": test_start - validation_start,
+            "test_bars": len(closes) - test_start,
             "minimum_validation_trades": minimum_validation_trades,
             "required_accuracy": 80, "minimum_test_trades": 20,
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
@@ -1069,7 +1073,7 @@ def signal():
         analysis.update({
             "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "bars_used": len(closed_bars),
             "source": "Binarium direct API",
-            "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
+            "note": "Начальный участок используется для прогрева индикаторов; параметры выбираются на отдельном валидационном участке, затем проверяются на более позднем тестовом участке и walk-forward. Историческая точность не гарантирует будущий результат.",
             "candles": closed_bars
         })
         return jsonify(analysis)
@@ -1196,6 +1200,9 @@ def backtest_batch():
                     "walk_forward_folds_total": selected_wf.get("folds_total", 3),
                     "walk_forward_fold_results": selected_wf.get("fold_results", []),
                     "train_accuracy": profile["train_accuracy"],
+                    "warmup_bars": profile["warmup_bars"],
+                    "validation_bars": profile["validation_bars"],
+                    "test_bars": profile["test_bars"],
                     "validation_accuracy": profile["validation_accuracy"],
                     "validation_trades": profile["validation_trades"],
                     "minimum_validation_trades": profile["minimum_validation_trades"],
@@ -1204,7 +1211,7 @@ def backtest_batch():
                     "strategy": {"ema_fast": profile["fast"], "ema_slow": profile["slow"],
                                  "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                                  "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
-                    "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
+                    "method": "chronological warmup/validation/final-test: warmup seeds indicators only and has no reported training accuracy; parameters are selected on validation; final test is later and untouched; close-to-close direction after expiry bars",
                     "source": "Binarium direct API"
                 })
             except ValueError as exc:
