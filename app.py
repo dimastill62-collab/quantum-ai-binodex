@@ -149,6 +149,7 @@ BATCH_BACKTEST_CACHE = {}
 
 
 def fetch_candles(symbol, timeframe, limit=300, category=None):
+    """Fetch real Binarium candles, falling back only to a coarser native interval."""
     if timeframe not in TIMEFRAMES or timeframe not in BINARIUM_INTERVALS:
         raise ValueError("Неподдерживаемый таймфрейм Binarium.")
     try:
@@ -158,30 +159,48 @@ def fetch_candles(symbol, timeframe, limit=300, category=None):
     cache_key = (asset_id, timeframe, limit)
     cached = CANDLE_CACHE.get(cache_key)
     now_mono = time.monotonic()
-    if cached and now_mono - cached[0] < TIMEFRAMES[timeframe]:
-        return [dict(row) for row in cached[1]]
+    if cached and now_mono - cached[0] < TIMEFRAMES[cached[2]]:
+        return [dict(row) for row in cached[1]], cached[2]
 
+    # OTC assets can impose different minimum quote detail. Try requested detail
+    # first, then coarser native intervals; never fabricate finer candles.
+    candidates = [name for name, seconds in sorted(TIMEFRAMES.items(), key=lambda item: item[1])
+                  if seconds >= TIMEFRAMES[timeframe]]
     from datetime import datetime, timezone, timedelta
-    now = datetime.now(timezone.utc)
-    start = now - timedelta(seconds=TIMEFRAMES[timeframe] * (limit + 5))
-    params = {
-        "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "detalization": BINARIUM_INTERVALS[timeframe]
-    }
-    payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
-    candles = compact_rows(payload)
-    if not candles:
-        return []
-    # Exclude the currently forming candle; signals and tests use closed bars only.
-    seconds = TIMEFRAMES[timeframe]
-    current_epoch = int(time.time())
-    candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
-    result = candles[-limit:]
-    CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result])
-    if len(CANDLE_CACHE) > 500:
-        CANDLE_CACHE.clear()
-    return result
+    last_detail_error = None
+    for actual_tf in candidates:
+        seconds = TIMEFRAMES[actual_tf]
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(seconds=seconds * (limit + 5))
+        params = {
+            "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "detalization": BINARIUM_INTERVALS[actual_tf]
+        }
+        try:
+            payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
+        except requests.HTTPError as exc:
+            body = exc.response.text if exc.response is not None else str(exc)
+            if exc.response is not None and exc.response.status_code == 400 and "Quote detalization too high" in body:
+                last_detail_error = exc
+                app.logger.info("Binarium asset %s rejects %s detail; trying coarser interval", asset_id, actual_tf)
+                continue
+            raise
+        candles = compact_rows(payload)
+        if not candles:
+            return [], actual_tf
+        current_epoch = int(time.time())
+        candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
+        result = candles[-limit:]
+        CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
+        if len(CANDLE_CACHE) > 500:
+            CANDLE_CACHE.clear()
+        if actual_tf != timeframe:
+            app.logger.info("Binarium asset %s: requested %s, using supported native interval %s", asset_id, timeframe, actual_tf)
+        return result, actual_tf
+    if last_detail_error:
+        raise last_detail_error
+    return [], timeframe
 
 @app.get("/")
 def index():
@@ -255,10 +274,10 @@ def candles():
     if not symbol:
         return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
     try:
-        bars = fetch_candles(symbol, tf, limit, category)
+        bars, actual_tf = fetch_candles(symbol, tf, limit, category)
         if not bars:
             return jsonify({"error": "Binarium не вернул свечи для этого инструмента и таймфрейма."}), 502
-        return jsonify({"candles": bars, "symbol": symbol, "timeframe": tf, "count": len(bars), "source": "Binarium direct API"})
+        return jsonify({"candles": bars, "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "count": len(bars), "source": "Binarium direct API"})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except requests.HTTPError as exc:
@@ -931,8 +950,8 @@ def signal():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 1500, category)
-        seconds = TIMEFRAMES[tf]
+        bars, actual_tf = fetch_candles(symbol, tf, 1500, category)
+        seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
         try:
@@ -942,7 +961,7 @@ def signal():
         analysis = analyze_direction(closed_bars, expiry_bars)
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
-            "symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars),
+            "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "bars_used": len(closed_bars),
             "source": "Binarium direct API",
             "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
             "candles": closed_bars
@@ -1033,12 +1052,12 @@ def backtest_batch():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 1500, category)
-        seconds = TIMEFRAMES[tf]
+        bars, actual_tf = fetch_candles(symbol, tf, 1500, category)
+        seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
         snapshot = (
-            symbol, tf, category, len(closed_bars),
+            symbol, actual_tf, category, len(closed_bars),
             closed_bars[-1]["time"] if closed_bars else None,
             closed_bars[-1]["close"] if closed_bars else None
         )
@@ -1053,7 +1072,7 @@ def backtest_batch():
                 profile = select_validated_direction(profile, wf_results)
                 selected_wf = wf_results.get(profile["selected_direction_label"], {})
                 results.append({
-                    "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
+                    "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "expiry_bars": expiry_bars,
                     "wins": profile["test_wins"], "losses": profile["test_losses"],
                     "draws": profile["test_draws"], "trades": profile["test_trades"],
                     "buy_wins": profile["buy_wins"], "buy_losses": profile["buy_losses"],
@@ -1086,11 +1105,11 @@ def backtest_batch():
             except ValueError as exc:
                 message = str(exc)
                 results.append({
-                    "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
+                    "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "expiry_bars": expiry_bars,
                     "skipped": ("Недостаточно" in message),
                     "error": message
                 })
-        payload = {"symbol": symbol, "timeframe": tf, "bars_used": len(closed_bars), "results": results}
+        payload = {"symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "bars_used": len(closed_bars), "results": results}
         BATCH_BACKTEST_CACHE[snapshot] = (now, payload)
         if len(BATCH_BACKTEST_CACHE) > 500:
             cutoff = now - max(TIMEFRAMES.values())
@@ -1119,8 +1138,8 @@ def backtest():
     if not symbol:
         return jsonify({"error": "Выберите инструмент."}), 400
     try:
-        bars = fetch_candles(symbol, tf, 1500, category)
-        seconds = TIMEFRAMES[tf]
+        bars, actual_tf = fetch_candles(symbol, tf, 1500, category)
+        seconds = TIMEFRAMES[actual_tf]
         now = int(time.time())
         closed_bars = [bar for bar in bars if int(bar["time"]) + seconds <= now]
         try:
@@ -1132,7 +1151,7 @@ def backtest():
         profile = select_validated_direction(profile, wf_results)
         selected_wf = wf_results.get(profile["selected_direction_label"], {})
         return jsonify({
-            "symbol": symbol, "timeframe": tf, "expiry_bars": expiry_bars,
+            "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "expiry_bars": expiry_bars,
             "wins": profile["test_wins"], "losses": profile["test_losses"],
             "draws": profile["test_draws"], "trades": profile["test_trades"],
             "buy_wins": profile["buy_wins"], "buy_losses": profile["buy_losses"],
