@@ -515,7 +515,8 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
                                         # validation slice; do not let an empty/weak slice disappear
                                         # from the stability score.
                                         fold_trades = [fold_wins[j] + fold_losses[j] for j in range(3)]
-                                        if trades < minimum_validation_trades or any(n < 5 for n in fold_trades):
+                                        minimum_fold_trades = 2 if fast_mode else 5
+                                        if trades < minimum_validation_trades or any(n < minimum_fold_trades for n in fold_trades):
                                             continue
                                         p = wins / trades
                                         candidates[selected_direction].append({
