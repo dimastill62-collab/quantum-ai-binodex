@@ -1,6 +1,9 @@
 import os
 import time
+import json
+import threading
 import requests
+import websocket
 from flask import Flask, jsonify, request, send_from_directory
 
 app = Flask(__name__, static_folder="static")
@@ -40,11 +43,17 @@ def binarium_get(path, params=None, timeout=25):
     return payload
 
 def get_pairs():
-    payload = binarium_get("/assets", params={"pagination[limit]": 250, "pagination[offset]": 0})
-    rows = payload.get("data", []) if isinstance(payload, dict) else payload
-    if not isinstance(rows, list):
-        raise RuntimeError("Неизвестный формат каталога Binarium /assets.")
-    return rows
+    """BinoDex symbols explicitly observed in the user's live browser session."""
+    return [{
+        "code": "USD/JPY-OTC",
+        "name": "USD/JPY OTC",
+        "symbol": "USD/JPY-OTC",
+        "enabled": True,
+        "id": "USD/JPY-OTC",
+        "category": "OTC",
+        "profitability": {"binary": {"enabled": True, "current": 0}, "turbo": {"enabled": False}}
+    }]
+
 
 def flag_is_true(value, default=False):
     if value is None:
@@ -55,45 +64,22 @@ def flag_is_true(value, default=False):
 
 def available_binary_pairs():
     pairs = get_pairs()
-    # The scanner is deliberately OTC-only. Asset enabled means the instrument
-    # is listed by Binarium; mode-specific availability is exposed separately.
-    available = [
-        p for p in pairs
-        if p.get("code", "").startswith("OTC_")
-        and flag_is_true(p.get("enabled"))
-        and p.get("id") is not None
-        and (
-            flag_is_true((p.get("profitability") or {}).get("binary", {}).get("enabled"))
-            or flag_is_true((p.get("profitability") or {}).get("turbo", {}).get("enabled"))
-        )
-    ]
-    available.sort(key=lambda p: (str(p.get("name", "")), int(p.get("id", 0))))
-    return pairs, available
+    return pairs, pairs
 
 def public_symbol_rows(available):
-    rows = []
-    for p in available:
-        profitability = p.get("profitability") or {}
-        binary = profitability.get("binary") or {}
-        turbo = profitability.get("turbo") or {}
-        binary_enabled = flag_is_true(binary.get("enabled"))
-        turbo_enabled = flag_is_true(turbo.get("enabled"))
-        selected_mode = "binary" if binary_enabled else ("turbo" if turbo_enabled else None)
-        selected_profitability = binary if selected_mode == "binary" else turbo
-        current_payout = selected_profitability.get("current") if selected_profitability else None
-        rows.append({
-            "symbol": str(p["id"]),
-            "name": p.get("name") or p.get("code") or str(p["id"]),
-            "label": p.get("name") or p.get("code") or str(p["id"]),
-            "category": str(p.get("category") or ""),
-            "isOTC": True,
-            "mode": selected_mode,
-            "payout": round(float(current_payout or 0) * 100),
-            "binary_enabled": binary_enabled,
-            "turbo_enabled": turbo_enabled,
-            "code": p.get("code", "")
-        })
-    return rows
+    return [{
+        "symbol": "USD/JPY-OTC",
+        "name": "USD/JPY OTC",
+        "label": "USD/JPY OTC",
+        "category": "OTC",
+        "isOTC": True,
+        "mode": "binary",
+        "payout": None,
+        "binary_enabled": True,
+        "turbo_enabled": False,
+        "code": "USD/JPY-OTC"
+    } for _ in available]
+
 
 def compact_rows(payload):
     rows = payload.get("data", payload) if isinstance(payload, dict) else payload
@@ -151,79 +137,185 @@ ASSET_MIN_INTERVAL = {}
 BATCH_BACKTEST_CACHE = {}
 
 
-def fetch_candles(symbol, timeframe, limit=300, category=None):
-    """Fetch real Binarium candles, retrying shorter windows before coarser detail."""
-    if timeframe not in TIMEFRAMES or timeframe not in BINARIUM_INTERVALS:
-        raise ValueError("Неподдерживаемый таймфрейм Binarium.")
-    try:
-        asset_id = int(symbol)
-    except (TypeError, ValueError):
-        raise ValueError("Некорректный ID инструмента Binarium.")
-    cache_key = (asset_id, timeframe, limit)
-    cached = CANDLE_CACHE.get(cache_key)
-    now_mono = time.monotonic()
-    if cached and now_mono - cached[0] < TIMEFRAMES[cached[2]]:
-        return [dict(row) for row in cached[1]], cached[2]
 
-    minimum_seconds = max(TIMEFRAMES[timeframe], ASSET_MIN_INTERVAL.get(asset_id, 0))
-    candidates = [name for name, seconds in sorted(TIMEFRAMES.items(), key=lambda item: item[1])
-                  if seconds >= minimum_seconds]
-    # Some Binarium OTC instruments reject a long history window even when
-    # the requested candle interval itself is supported. Retry shorter windows
-    # at the same native detail before moving to a coarser interval.
-    request_limits = []
-    for value in (limit, min(limit, 300), min(limit, 120)):
-        value = max(30, int(value))
-        if value not in request_limits:
-            request_limits.append(value)
+# BinoDex live graphic stream. Only the symbol observed in the user's browser
+# session is advertised until additional symbols are confirmed from the broker.
+BINODEX_WS_URL = os.getenv("BINODEX_WS_URL", "wss://api-coins.binodex.app/market/?EIO=4&transport=websocket")
+LIVE_LOCK = threading.RLock()
+LIVE_CANDLES = {}
+LIVE_STATE = {
+    "connected": False, "namespace_ready": False, "last_tick": None,
+    "last_error": None, "desired_symbol": "USD/JPY-OTC",
+    "desired_interval": "1m", "subscribed": None
+}
+LIVE_WS = None
+LIVE_THREAD = None
 
-    from datetime import datetime, timezone, timedelta
-    last_detail_error = None
-    for actual_tf in candidates:
-        seconds = TIMEFRAMES[actual_tf]
-        for request_limit in request_limits:
-            now = datetime.now(timezone.utc)
-            start = now - timedelta(seconds=seconds * (request_limit + 5))
-            params = {
-                "from": start.isoformat(timespec="seconds").replace("+00:00", "Z"),
-                "to": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
-                "detalization": BINARIUM_INTERVALS[actual_tf]
-            }
+def _binodex_base_symbol(symbol):
+    value = str(symbol or "").strip()
+    return value[:-4] if value.upper().endswith("-OTC") else value
+
+def _binodex_send_subscription():
+    with LIVE_LOCK:
+        client = LIVE_WS
+        ready = LIVE_STATE["namespace_ready"]
+        symbol = LIVE_STATE["desired_symbol"]
+        interval = LIVE_STATE["desired_interval"]
+        if not client or not ready:
+            return False
+        key = (symbol, interval)
+        if LIVE_STATE["subscribed"] == key:
+            return True
+        payload = ["graphic", {
+            "method": "SUBSCRIBE",
+            "symbol": _binodex_base_symbol(symbol),
+            "interval": interval,
+            "otc": True
+        }]
+        client.send("42/graphic," + json.dumps(payload, separators=(",", ":")))
+        LIVE_STATE["subscribed"] = key
+        app.logger.info("BinoDex SUBSCRIBE sent: %s %s OTC", symbol, interval)
+        return True
+
+def _binodex_on_open(ws):
+    with LIVE_LOCK:
+        LIVE_STATE["connected"] = True
+        LIVE_STATE["namespace_ready"] = False
+        LIVE_STATE["subscribed"] = None
+        LIVE_STATE["last_error"] = None
+    # Engine.IO open has completed; connect to the Socket.IO namespace.
+    ws.send("40/graphic,")
+
+def _binodex_on_message(ws, message):
+    if message == "2":
+        ws.send("3")
+        return
+    if message.startswith("40/graphic"):
+        with LIVE_LOCK:
+            LIVE_STATE["namespace_ready"] = True
+        _binodex_send_subscription()
+        return
+    if message.startswith("42/graphic,"):
+        raw = message[len("42/graphic,"):]
+        try:
+            packet = json.loads(raw)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(packet, list) or len(packet) < 2:
+            return
+        event, payload = packet[0], packet[1]
+        if event == "time_ping":
+            # The broker's namespace-level heartbeat uses an acknowledgement id.
+            # Reply with the server timestamp in the Socket.IO ack frame.
             try:
-                payload = binarium_get(f"/assets/{asset_id}/candles", params=params, timeout=30)
-            except requests.HTTPError as exc:
-                body = exc.response.text if exc.response is not None else str(exc)
-                if exc.response is not None and exc.response.status_code == 400 and "Quote detalization too high" in body:
-                    last_detail_error = exc
-                    app.logger.info(
-                        "Binarium asset %s rejects %s detail for %s bars; retrying shorter history",
-                        asset_id, actual_tf, request_limit
-                    )
-                    continue
-                raise
-            candles = compact_rows(payload)
-            if not candles:
-                app.logger.info("Binarium asset %s returned no candles for %s (%s bars)", asset_id, actual_tf, request_limit)
-                continue
-            current_epoch = int(time.time())
-            candles = [bar for bar in candles if bar["time"] + seconds <= current_epoch]
-            result = candles[-min(limit, request_limit):]
-            if actual_tf != timeframe:
-                ASSET_MIN_INTERVAL[asset_id] = max(ASSET_MIN_INTERVAL.get(asset_id, 0), seconds)
-            if len(ASSET_MIN_INTERVAL) > 1000:
-                ASSET_MIN_INTERVAL.clear()
-            CANDLE_CACHE[cache_key] = (time.monotonic(), [dict(row) for row in result], actual_tf)
-            if len(CANDLE_CACHE) > 500:
-                CANDLE_CACHE.clear()
-            if actual_tf != timeframe or request_limit < limit:
-                app.logger.info(
-                    "Binarium asset %s: requested %s/%s bars, using %s/%s bars",
-                    asset_id, timeframe, limit, actual_tf, len(result)
-                )
-            return result, actual_tf
-    if last_detail_error:
-        raise last_detail_error
-    return [], timeframe
+                ws.send("43/graphic,0[" + str(int(time.time() * 1000)) + "]")
+            except Exception:
+                pass
+            return
+        if event != "graphic" or not isinstance(payload, dict):
+            return
+        try:
+            symbol = str(payload["symbol"])
+            stamp_ms = int(payload["timestamp"])
+            price = float(payload["price"])
+            if not (price > 0):
+                return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
+        with LIVE_LOCK:
+            if symbol.upper() != LIVE_STATE["desired_symbol"].upper():
+                return
+            interval = LIVE_STATE["desired_interval"]
+            seconds = TIMEFRAMES.get(interval)
+            if not seconds:
+                return
+            stamp = stamp_ms // 1000
+            bucket = stamp - stamp % seconds
+            key = (symbol, interval, bucket)
+            bar = LIVE_CANDLES.get(key)
+            if bar is None:
+                LIVE_CANDLES[key] = {
+                    "time": bucket, "open": price, "high": price,
+                    "low": price, "close": price
+                }
+            else:
+                bar["high"] = max(bar["high"], price)
+                bar["low"] = min(bar["low"], price)
+                bar["close"] = price
+            LIVE_STATE["last_tick"] = {
+                "symbol": symbol, "timestamp": stamp_ms, "price": price
+            }
+            if len(LIVE_CANDLES) > 5000:
+                oldest = sorted(LIVE_CANDLES, key=lambda x: x[2])[:1000]
+                for old_key in oldest:
+                    LIVE_CANDLES.pop(old_key, None)
+
+def _binodex_on_error(ws, error):
+    with LIVE_LOCK:
+        LIVE_STATE["last_error"] = str(error)[:400]
+        LIVE_STATE["connected"] = False
+        LIVE_STATE["namespace_ready"] = False
+        LIVE_STATE["subscribed"] = None
+    app.logger.warning("BinoDex WebSocket error: %s", error)
+
+def _binodex_on_close(ws, status_code, message):
+    with LIVE_LOCK:
+        LIVE_STATE["connected"] = False
+        LIVE_STATE["namespace_ready"] = False
+        LIVE_STATE["subscribed"] = None
+    app.logger.warning("BinoDex WebSocket closed: %s %s", status_code, message)
+
+def _binodex_worker():
+    global LIVE_WS
+    while True:
+        try:
+            client = websocket.WebSocketApp(
+                BINODEX_WS_URL,
+                header=["Origin: https://binodex.app", "User-Agent: Mozilla/5.0"],
+                on_open=_binodex_on_open,
+                on_message=_binodex_on_message,
+                on_error=_binodex_on_error,
+                on_close=_binodex_on_close
+            )
+            with LIVE_LOCK:
+                LIVE_WS = client
+            client.run_forever(ping_interval=20, ping_timeout=10)
+        except Exception as exc:
+            with LIVE_LOCK:
+                LIVE_STATE["last_error"] = str(exc)[:400]
+                LIVE_STATE["connected"] = False
+                LIVE_STATE["namespace_ready"] = False
+                LIVE_STATE["subscribed"] = None
+            app.logger.exception("BinoDex WebSocket worker failed")
+        time.sleep(3)
+
+def ensure_binodex_stream(symbol, timeframe):
+    global LIVE_THREAD
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("Неподдерживаемый таймфрейм BinoDex.")
+    if str(symbol).upper() != "USD/JPY-OTC":
+        raise ValueError("Пока подтверждён только USD/JPY-OTC из живого потока BinoDex.")
+    with LIVE_LOCK:
+        LIVE_STATE["desired_symbol"] = "USD/JPY-OTC"
+        LIVE_STATE["desired_interval"] = timeframe
+        if LIVE_STATE["subscribed"] != ("USD/JPY-OTC", timeframe):
+            LIVE_STATE["subscribed"] = None
+        if LIVE_THREAD is None or not LIVE_THREAD.is_alive():
+            LIVE_THREAD = threading.Thread(target=_binodex_worker, daemon=True, name="binodex-market-stream")
+            LIVE_THREAD.start()
+    _binodex_send_subscription()
+
+def fetch_candles(symbol, timeframe, limit=300, category=None):
+    """Return OHLC bars aggregated from actual BinoDex graphic ticks."""
+    ensure_binodex_stream(symbol, timeframe)
+    with LIVE_LOCK:
+        rows = [
+            dict(bar) for (bar_symbol, bar_tf, _bucket), bar in LIVE_CANDLES.items()
+            if bar_symbol.upper() == "USD/JPY-OTC" and bar_tf == timeframe
+        ]
+    rows.sort(key=lambda candle: candle["time"])
+    return rows[-min(max(int(limit), 1), 1000):], timeframe
+
 
 @app.get("/")
 def index():
@@ -231,7 +323,7 @@ def index():
 
 @app.get("/health")
 def health():
-    return jsonify({"ok": True, "service": "QUANTUM AI Binarium", "provider": "Binarium direct API"})
+    return jsonify({"ok": True, "service": "QUANTUM AI BinoDex", "provider": "BinoDex live WebSocket"})
 
 @app.get("/api/bootstrap")
 def bootstrap():
@@ -246,11 +338,29 @@ def bootstrap():
             "symbols": public_symbol_rows(available),
             "count": len(available),
             "source": "Binarium direct API",
-            "message": f"Прямое подключение Binarium работает. Доступно OTC-инструментов: {len(available)}."
+            "message": f"Поток BinoDex настроен. Подтверждённый инструмент: USD/JPY OTC."
         })
     except Exception as exc:
         return jsonify({"connected": False, "error": str(exc), "message": str(exc)}), 503
 
+
+@app.get("/api/live-status")
+def live_status():
+    with LIVE_LOCK:
+        state = dict(LIVE_STATE)
+        bars = sum(1 for (symbol, tf, _bucket) in LIVE_CANDLES
+                   if symbol.upper() == state["desired_symbol"].upper()
+                   and tf == state["desired_interval"])
+    return jsonify({
+        "provider": "BinoDex live WebSocket",
+        "connected": bool(state["connected"] and state["namespace_ready"]),
+        "namespace_ready": state["namespace_ready"],
+        "symbol": state["desired_symbol"],
+        "interval": state["desired_interval"],
+        "last_tick": state["last_tick"],
+        "candles": bars,
+        "last_error": state["last_error"]
+    })
 
 @app.get("/api/status")
 def status():
@@ -266,7 +376,7 @@ def status():
             "venue_access": True,
             "total_pairs": len(pairs),
             "binary_pairs": len(available),
-            "message": f"Прямое подключение BinoDex работает. Доступно бинарных инструментов: {len(available)}."
+            "message": f"Поток BinoDex настроен. Подтверждённый инструмент: USD/JPY OTC."
         })
     except Exception as exc:
         result.update({"connected": False, "venue_access": False, "message": str(exc)})
@@ -295,17 +405,17 @@ def candles():
     except ValueError:
         return jsonify({"error": "Некорректный limit."}), 400
     if not symbol:
-        return jsonify({"error": "Выберите OTC-инструмент Binarium."}), 400
+        return jsonify({"error": "Выберите подтверждённый инструмент BinoDex."}), 400
     try:
         bars, actual_tf = fetch_candles(symbol, tf, limit, category)
         if not bars:
-            return jsonify({"error": "Binarium не вернул свечи для этого инструмента и таймфрейма."}), 502
+            return jsonify({"error": "BinoDex пока не передал достаточно тиков для свечей этого таймфрейма."}), 502
         return jsonify({"candles": bars, "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "count": len(bars), "source": "Binarium direct API"})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"Binarium candles HTTP {code}. Проверьте доступность интервала для этого инструмента."}), 502
+        return jsonify({"error": f"BinoDex stream error {code}. Проверьте доступность интервала для этого инструмента."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -1145,7 +1255,7 @@ def backtest_batch():
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
         detail = str(exc)[:700]
-        app.logger.error("Binarium signal candles request failed: %s", detail)
+        app.logger.error("BinoDex signal stream request failed: %s", detail)
         return jsonify({"error": detail, "provider_status": code}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
