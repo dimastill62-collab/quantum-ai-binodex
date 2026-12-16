@@ -78,12 +78,20 @@
   }
 
   const inject = () => {
+    const root = document.documentElement || document.head;
+    if (!root) return false;
     const script = document.createElement("script");
     script.src = chrome.runtime.getURL("page-hook.js");
     script.onload = () => script.remove();
-    (document.documentElement || document.head).appendChild(script);
+    root.appendChild(script);
+    return true;
   };
-  inject();
+  if (!inject()) {
+    const observer = new MutationObserver(() => {
+      if (inject()) observer.disconnect();
+    });
+    observer.observe(document, {childList:true, subtree:true});
+  }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountPanel, {once:true});
   else mountPanel();
 })();
