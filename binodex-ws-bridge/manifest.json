@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "NOVA · BinoDex WebSocket Inspector",
+  "version": "0.1.0",
+  "description": "Локальный сбор входящих WebSocket-сообщений графика BinoDex для настройки read-only потока NOVA.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://binodex.app/*"],
+  "content_scripts": [{
+    "matches": ["https://binodex.app/*"],
+    "js": ["content.js"],
+    "run_at": "document_start"
+  }],
+  "web_accessible_resources": [{
+    "resources": ["page-hook.js"],
+    "matches": ["https://binodex.app/*"]
+  }]
+}
