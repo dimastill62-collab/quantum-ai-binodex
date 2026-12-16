@@ -201,17 +201,19 @@ def _binodex_on_message(ws, message):
             packet = json.loads(raw)
         except (TypeError, ValueError):
             return
-        if not isinstance(packet, list) or len(packet) < 2:
+        if not isinstance(packet, list) or not packet:
             return
-        event, payload = packet[0], packet[1]
+        event = packet[0]
         if event == "time_ping":
-            # The broker's namespace-level heartbeat uses an acknowledgement id.
-            # Reply with the server timestamp in the Socket.IO ack frame.
+            # Browser capture showed a Socket.IO ack with id 0 for this ping.
             try:
                 ws.send("43/graphic,0[" + str(int(time.time() * 1000)) + "]")
             except Exception:
                 pass
             return
+        if len(packet) < 2:
+            return
+        payload = packet[1]
         if event != "graphic" or not isinstance(payload, dict):
             return
         try:
