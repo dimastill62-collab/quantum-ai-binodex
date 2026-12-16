@@ -183,10 +183,13 @@ def _binodex_on_open(ws):
         LIVE_STATE["namespace_ready"] = False
         LIVE_STATE["subscribed"] = None
         LIVE_STATE["last_error"] = None
-    # Engine.IO open has completed; connect to the Socket.IO namespace.
-    ws.send("40/graphic,")
+    # Wait for the Engine.IO OPEN packet before connecting the Socket.IO namespace.
 
 def _binodex_on_message(ws, message):
+    if message.startswith("0{"):
+        # Engine.IO v4 handshake received; now join the /graphic namespace.
+        ws.send("40/graphic,")
+        return
     if message == "2":
         ws.send("3")
         return
