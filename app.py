@@ -200,6 +200,10 @@ def _binodex_on_message(ws, message):
         return
     if message.startswith("42/graphic,"):
         raw = message[len("42/graphic,"):]
+        ack_id = ""
+        while raw and raw[0].isdigit():
+            ack_id += raw[0]
+            raw = raw[1:]
         try:
             packet = json.loads(raw)
         except (TypeError, ValueError):
@@ -208,11 +212,12 @@ def _binodex_on_message(ws, message):
             return
         event = packet[0]
         if event == "time_ping":
-            # Browser capture showed a Socket.IO ack with id 0 for this ping.
-            try:
-                ws.send("43/graphic,0[" + str(int(time.time() * 1000)) + "]")
-            except Exception:
-                pass
+            # Browser capture showed packet id 0 and an acknowledgement frame.
+            if ack_id:
+                try:
+                    ws.send("43/graphic," + ack_id + "[" + str(int(time.time() * 1000)) + "]")
+                except Exception:
+                    pass
             return
         if len(packet) < 2:
             return
