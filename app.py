@@ -339,16 +339,19 @@ def health():
 def bootstrap():
     try:
         pairs, available = available_binary_pairs()
+        ensure_binodex_stream("USD/JPY-OTC", "1m")
+        with LIVE_LOCK:
+            connected = bool(LIVE_STATE["connected"] and LIVE_STATE["namespace_ready"])
         return jsonify({
-            "connected": True,
-            "venue_access": True,
+            "connected": connected,
+            "venue_access": connected,
             "total_pairs": len(pairs),
             "otc_assets": len(available),
             "binary_pairs": len(available),
             "symbols": public_symbol_rows(available),
             "count": len(available),
-            "source": "Binarium direct API",
-            "message": f"Поток BinoDex настроен. Подтверждённый инструмент: USD/JPY OTC."
+            "source": "BinoDex live WebSocket",
+            "message": "Подключаем живой поток BinoDex. Подтверждённый актив: USD/JPY OTC."
         })
     except Exception as exc:
         return jsonify({"connected": False, "error": str(exc), "message": str(exc)}), 503
@@ -375,8 +378,8 @@ def live_status():
 @app.get("/api/status")
 def status():
     result = {
-        "service": "QUANTUM AI Binarium",
-        "provider": "Binarium direct API",
+        "service": "QUANTUM AI BinoDex",
+        "provider": "BinoDex live WebSocket",
         "key_required": False
     }
     try:
