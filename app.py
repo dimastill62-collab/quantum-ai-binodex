@@ -377,23 +377,20 @@ def live_status():
 
 @app.get("/api/status")
 def status():
-    result = {
+    with LIVE_LOCK:
+        connected = bool(LIVE_STATE["connected"] and LIVE_STATE["namespace_ready"])
+        last_error = LIVE_STATE["last_error"]
+    return jsonify({
         "service": "QUANTUM AI BinoDex",
         "provider": "BinoDex live WebSocket",
-        "key_required": False
-    }
-    try:
-        pairs, available = available_binary_pairs()
-        result.update({
-            "connected": True,
-            "venue_access": True,
-            "total_pairs": len(pairs),
-            "binary_pairs": len(available),
-            "message": f"Поток BinoDex настроен. Подтверждённый инструмент: USD/JPY OTC."
-        })
-    except Exception as exc:
-        result.update({"connected": False, "venue_access": False, "message": str(exc)})
-    return jsonify(result)
+        "key_required": False,
+        "connected": connected,
+        "venue_access": connected,
+        "total_pairs": 1,
+        "binary_pairs": 1,
+        "message": "BinoDex WebSocket подключён." if connected else
+                   ("Ошибка BinoDex WebSocket: " + last_error if last_error else "Подключаем поток BinoDex.")
+    })
 
 
 @app.get("/api/symbols")
