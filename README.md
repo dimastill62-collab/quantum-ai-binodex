@@ -1,29 +1,34 @@
-# QUANTUM AI · Binarium OTC
+# BinoDex AI — live market-data terminal
 
-Standalone informational signal terminal using the public read-only Binarium API. The app does not place trades and does not require a Telegram bot, browser cookies, or trading credentials.
+Русскоязычный терминал аналитики BinoDex. Сервер получает графические тики через Socket.IO/WebSocket, собирает из них OHLC-свечи и рассчитывает сигналы.
 
-## Data source
+## Текущий статус подключения
 
-- `GET https://api.binarium.com/api/v1/assets` — Binarium instrument catalog.
-- `GET https://api.binarium.com/api/v1/assets/{id}/candles` — historical OHLC candles.
-- The scanner filters to enabled OTC instruments (`code` starts with `OTC_`). The UI shows whether Binary or Turbo mode is enabled for each instrument and displays the corresponding current payout when supplied by the catalog.
-- Live quote WebSocket streaming is not yet integrated; chart and signal calculations currently use Binarium's REST candle endpoint. No prices from another exchange are substituted.
+- Источник: BinoDex graphic WebSocket.
+- Подтверждённый инструмент: USD/JPY-OTC.
+- Подписка: namespace `/graphic`, событие `graphic`, метод `SUBSCRIBE`.
+- Таймфреймы: 15s, 30s, 1m, 2m, 5m, 10m, 15m и 30m.
+- Каталог пока ограничен одним подтверждённым инструментом. Другие символы не добавляются, пока не проверены по реальным сообщениям брокера.
+- Состояние сокета и последнего тика доступны через `/api/live-status`.
 
-## Timeframes
+## API сервера
 
-The UI supports 15s, 30s, 1m, 2m, 5m, 10m, 15m and 30m when the Binarium candle API accepts the requested interval. The current forming candle is excluded from signal and backtest calculations.
+- `GET /health` — проверка доступности приложения.
+- `GET /api/status` — краткий статус подключения.
+- `GET /api/live-status` — состояние Socket.IO, активный символ, таймфрейм, количество собранных свечей и последняя ошибка.
+- `GET /api/bootstrap` — параметры запуска терминала.
+- `GET /api/symbols` — подтверждённый список инструментов.
+- `GET /api/candles?symbol=USD%2FJPY-OTC&tf=1m&limit=300` — свечи, собранные из полученных WebSocket-тиков.
+- `GET /api/signal?symbol=USD%2FJPY-OTC&tf=1m` — анализ сигнала.
+- `GET /api/backtest` и `/api/backtest/batch` — историческая проверка стратегии.
 
-## Signal and backtest methodology
+## Важные ограничения
 
-The engine evaluates EMA, momentum, RSI, candle direction and Wilder ADX settings. It uses chronological validation and a later untouched test segment. BUY and SELL profiles are evaluated separately. A direction is eligible only when the independent test has at least 20 trades and at least 80% directional accuracy, with the additional walk-forward checks applied by the qualification logic. If no profile qualifies, the terminal shows NO SIGNAL rather than forcing a direction.
+- BinoDex WebSocket в этом проекте используется только для чтения рыночных тиков.
+- Сервер не отправляет ордера, не управляет балансом и не выполняет реальные сделки.
+- Свечи собираются из тиков после запуска сервиса; историческая глубина зависит от времени непрерывной работы и наличия данных.
+- Сигналы и результаты тестирования не гарантируют будущую точность или прибыль. Порог квалификации стратегии не означает обещанную доходность.
 
-This is a directional candle test, not a net-profit or binary-option payout simulation. It does not include execution delay, payout economics, slippage, or future market conditions. Historical accuracy is not a guarantee of future performance. Payout is not signal accuracy.
+## Развёртывание
 
-## Run locally
-
-```bash
-pip install -r requirements.txt
-python app.py
-```
-
-Open http://localhost:10000.
+Проект развёрнут как Python web service на Render. Новые коммиты в ветку `main` публикуются автоматически.
