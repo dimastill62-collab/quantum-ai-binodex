@@ -584,13 +584,13 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
     # The short walk-forward training windows contain fewer validation bars.
     # Lower only the inner candidate minimum there; the outer WF folds still
     # require >=5 trades each, and the final untouched holdout still requires
-    # >=20 trades at >=80% accuracy.
+    # >=20 trades at >=85% accuracy.
     minimum_validation_trades = 9 if fast_mode else 30
 
     if fast_mode:
         # Broader but still bounded candidate grid for walk-forward folds.
         # This explores more than one EMA regime and score mix without
-        # relaxing the outer 80% / minimum-sample qualification rules.
+        # relaxing the outer 85% / minimum-sample qualification rules.
         # Broader candidate search for short WF training windows. The
         # untouched outer folds remain the gate against overfitting.
         fast_periods = (5, 7, 9, 12)
@@ -766,13 +766,13 @@ def optimize_strategy(bars, expiry_bars=1, fast_mode=False):
             "validation_confidence_floor": round(best["validation_lower_bound"] * 100, 2),
             "train_accuracy": round(best["validation_accuracy"] * 100, 2),
             "minimum_validation_trades": minimum_validation_trades,
-            "required_accuracy": 80, "minimum_test_trades": 20,
+            "required_accuracy": 85, "minimum_test_trades": 20,
             "expiry_bars": expiry_bars, "minimum_score": best["min_score"],
             "minimum_adx": best["min_adx"],
             "selected_direction_label": "BUY" if selected_direction > 0 else "SELL",
             "qualified": bool(
-                tested >= 20 and accuracy is not None and accuracy >= 80
-                and wilson_lower_bound(wins, tested) * 100 >= 80
+                tested >= 20 and accuracy is not None and accuracy >= 85
+                and wilson_lower_bound(wins, tested) * 100 >= 85
             )
         })
         profiles[selected_direction] = best
@@ -828,7 +828,7 @@ WALK_FORWARD_CACHE = {}
 
 
 def walk_forward_validate(bars, expiry_bars=1):
-    """Three expanding-window, strictly forward tests; every fold must clear 80%."""
+    """Three expanding-window, strictly forward tests; every fold must clear 85%."""
     if len(bars) < 400:
         reason = f"Недостаточно истории для walk-forward: нужно 400 закрытых свечей, получено {len(bars)}."
         return {
@@ -919,7 +919,7 @@ def walk_forward_validate(bars, expiry_bars=1):
 
             trades = wins + losses
             accuracy = wins / trades * 100 if trades else None
-            fold_passed = bool(trades >= 5 and accuracy is not None and accuracy >= 80)
+            fold_passed = bool(trades >= 5 and accuracy is not None and accuracy >= 85)
             item = totals[side_name]
             item["wins"] += wins
             item["losses"] += losses
@@ -945,8 +945,8 @@ def walk_forward_validate(bars, expiry_bars=1):
             "confidence_floor": round(wilson_lower_bound(item["wins"], trades) * 100, 2) if trades else None,
             "folds_total": 3,
             "qualified": bool(
-                trades >= 20 and accuracy is not None and accuracy >= 80
-                and wilson_lower_bound(item["wins"], trades) * 100 >= 80
+                trades >= 20 and accuracy is not None and accuracy >= 85
+                and wilson_lower_bound(item["wins"], trades) * 100 >= 85
                 and item["folds_passed"] == 3
             )
         })
@@ -1024,7 +1024,7 @@ def analyze_direction(bars, expiry_bars=1):
         p, side_name, direction, score, rv, e_fast, e_slow, _ = chosen
         return {
             "direction": side_name, "selected_direction": side_name,
-            "status": "QUALIFIED", "required_accuracy": 80,
+            "status": "QUALIFIED", "required_accuracy": 85,
             "minimum_score": p["min_score"], "score": score,
             "max_score": p["trend_weight"] + 1 + p["rsi_weight"] + p["candle_weight"],
             "strength": round(abs(score) / (p["trend_weight"] + 1 + p["rsi_weight"] + p["candle_weight"]) * 100),
@@ -1062,8 +1062,8 @@ def analyze_direction(bars, expiry_bars=1):
         )
     return {
         "direction": None, "status": "NO_80_PERCENT_SETUP",
-        "message": "Сигнал скрыт: ни одно из независимо проверенных направлений не прошло порог 80% и 20 сделок либо текущие условия не совпали с подтверждённым профилем.",
-        "required_accuracy": 80, "minimum_score": p["min_score"],
+        "message": "Сигнал скрыт: ни одно из независимо проверенных направлений не прошло порог 85% и 20 сделок либо текущие условия не совпали с подтверждённым профилем.",
+        "required_accuracy": 85, "minimum_score": p["min_score"],
         "test_accuracy": p["test_accuracy"], "test_trades": p["test_trades"],
         "test_wins": p["test_wins"], "test_losses": p["test_losses"],
         "walk_forward_accuracy": p.get("walk_forward_accuracy"),
@@ -1224,7 +1224,7 @@ def backtest_batch():
                     "sell_trades": profile["sell_trades"], "sell_accuracy": profile["sell_accuracy"],
                     "accuracy": profile["test_accuracy"],
                     "test_confidence_floor": profile["test_confidence_floor"],
-                    "required_accuracy": 80, "minimum_test_trades": 20,
+                    "required_accuracy": 85, "minimum_test_trades": 20,
                     "minimum_score": profile["min_score"],
                     "selected_direction": profile["selected_direction_label"],
                     "qualified": profile["qualified"],
@@ -1303,7 +1303,7 @@ def backtest():
             "sell_trades": profile["sell_trades"], "sell_accuracy": profile["sell_accuracy"],
             "accuracy": profile["test_accuracy"],
             "test_confidence_floor": profile["test_confidence_floor"],
-            "required_accuracy": 80,
+            "required_accuracy": 85,
             "minimum_test_trades": 20,
             "minimum_score": profile["min_score"],
             "selected_direction": profile["selected_direction_label"],
