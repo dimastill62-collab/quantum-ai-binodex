@@ -31,7 +31,7 @@ h1{font-size:clamp(25px,4vw,42px);margin:0 0 8px;letter-spacing:-1px}h1 em{color
 <div class="bottom">Сигналы информационные. Автоматические сделки не открываются. Проходимость не заявляется без исторического тестирования на фактических котировках BinoDex.</div>
 </main>
 <script>
-const $=id=>document.getElementById(id);let chart,candleSeries,marketSymbols=[];
+const $=id=>document.getElementById(id);let chart,candleSeries,marketSymbols=[],signalRefreshTimer=null,signalRequestBusy=false,lastSignalKey='';
 function initChart(){
  if(!window.LightweightCharts)return;
  chart=LightweightCharts.createChart($('chart'),{layout:{background:{color:'#0b1421'},textColor:'#9db0c7'},grid:{vertLines:{color:'#17283b'},horzLines:{color:'#17283b'}},rightPriceScale:{borderColor:'#25384f'},timeScale:{borderColor:'#25384f',timeVisible:true,secondsVisible:true}});
@@ -54,7 +54,7 @@ async function boot(){
   sel.innerHTML='';
   marketSymbols=data.symbols||[];
   marketSymbols.forEach(x=>{const o=document.createElement('option');o.value=x.symbol;o.dataset.category=x.category||'';o.textContent=x.name+' · OTC · '+(x.mode==='binary'?'BINARY':(x.mode==='turbo'?'TURBO':'НЕДОСТУПНО'))+' · выплата '+(x.payout??'—')+'%';sel.appendChild(o)});
-  if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Подтверждённый потоковый актив: USD/JPY OTC. Свечи накапливаются из тиков.';await loadData()}
+  if(sel.options.length){$('selected').textContent=sel.value;$('chartmsg').textContent='Подтверждённый потоковый актив: USD/JPY OTC. Свечи накапливаются из тиков.';await loadData();startSignalMonitor()}
   else {sel.innerHTML='<option value="">Нет доступных OTC-инструментов</option>';$('message').textContent='BinoDex подключён, но не вернул доступных OTC-инструментов.'}
  }catch(e){
   sel.innerHTML='<option value="">Ошибка загрузки списка активов</option>';
@@ -65,8 +65,8 @@ async function boot(){
  }
 }
 async function loadData(){
- const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
- $('load').disabled=true;$('message').textContent='Загружаю реальные свечи BinoDex и рассчитываю сигнал…';$('selected').textContent=symbol;
+ const symbol=$('asset').value,tf=$('tf').value;if(!symbol||signalRequestBusy)return;
+ signalRequestBusy=true;$('load').disabled=true;$('message').textContent='Загружаю реальные свечи BinoDex и рассчитываю сигнал…';$('selected').textContent=symbol;
  try{
   const s=await get(queryFor(symbol,tf,0));
   const bars=(s.candles||[]).map(x=>({time:Number(x.time),open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)}));
@@ -85,7 +85,12 @@ async function loadData(){
   }
   $('message').classList.remove('error');$('source').textContent='BinoDex · REAL DATA · FILTER ≥85%';
  }catch(e){$('message').textContent=e.message;$('message').classList.add('error');$('chartmsg').textContent='Нет подтверждённых данных для выбранного интервала.';$('direction').textContent='НЕТ ДАННЫХ';$('direction').className='direction NEUTRAL';$('score').textContent='Сигнал не рассчитан'}
- finally{$('load').disabled=false}
+ finally{$('load').disabled=false;signalRequestBusy=false}
+}
+function startSignalMonitor(){
+ if(signalRefreshTimer)clearInterval(signalRefreshTimer);
+ $('chartmsg').textContent='Автомониторинг сигналов включён · анализ сразу после запуска и далее каждые 15 секунд.';
+ signalRefreshTimer=setInterval(()=>{if(document.visibilityState==='visible')loadData()},15000);
 }
 async function runBacktest(){
  const symbol=$('asset').value,tf=$('tf').value;if(!symbol)return;
