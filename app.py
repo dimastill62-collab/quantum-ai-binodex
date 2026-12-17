@@ -140,7 +140,7 @@ BATCH_BACKTEST_CACHE = {}
 
 # BinoDex live graphic stream. Only the symbol observed in the user's browser
 # session is advertised until additional symbols are confirmed from the broker.
-BINODEX_WS_URL = os.getenv("BINODEX_WS_URL", "wss://api-coins.binodex.app/market/?EIO=4&transport=websocket")
+BINODEX_WS_URL = os.getenv("BINODEX_WS_URL", "wss://api-coins.binodex.app/socket.io/?EIO=4&transport=websocket")
 LIVE_LOCK = threading.RLock()
 LIVE_CANDLES = {}
 LIVE_STATE = {
@@ -400,7 +400,7 @@ def symbols():
         return jsonify({
             "symbols": public_symbol_rows(available),
             "count": len(available),
-            "source": "Binarium direct API"
+            "source": "BinoDex live WebSocket"
         })
     except Exception as exc:
         return jsonify({"error": str(exc)}), 503
@@ -420,12 +420,12 @@ def candles():
         bars, actual_tf = fetch_candles(symbol, tf, limit, category)
         if not bars:
             return jsonify({"error": "BinoDex пока не передал достаточно тиков для свечей этого таймфрейма."}), 502
-        return jsonify({"candles": bars, "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "count": len(bars), "source": "Binarium direct API"})
+        return jsonify({"candles": bars, "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "count": len(bars), "source": "BinoDex live WebSocket"})
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else "unknown"
-        return jsonify({"error": f"BinoDex stream error {code}. Проверьте доступность интервала для этого инструмента."}), 502
+        return jsonify({"error": f"BinoDex WebSocket error {code}. Проверьте доступность потока для этого инструмента."}), 502
     except Exception as exc:
         return jsonify({"error": str(exc)}), 502
 
@@ -1105,7 +1105,7 @@ def signal():
         analysis["expiry_bars"] = expiry_bars
         analysis.update({
             "symbol": symbol, "timeframe": actual_tf, "requested_timeframe": tf, "bars_used": len(closed_bars),
-            "source": "Binarium direct API",
+            "source": "BinoDex live WebSocket",
             "note": "Стратегия автоматически подобрана на обучающей части истории. Точность показана на отдельном хронологическом тестовом отрезке; это не гарантия будущих сделок.",
             "candles": closed_bars
         })
@@ -1243,7 +1243,7 @@ def backtest_batch():
                                  "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                                  "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
                     "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
-                    "source": "Binarium direct API"
+                    "source": "BinoDex live WebSocket"
                 })
             except ValueError as exc:
                 message = str(exc)
@@ -1323,7 +1323,7 @@ def backtest():
                          "momentum_period": profile["momentum"], "candle_weight": profile["candle_weight"],
                          "minimum_adx": profile["min_adx"], "minimum_ema_gap_bps": profile["min_gap_bps"]},
             "method": "chronological train/validation/final-test split; direction selected on validation; close-to-close direction after expiry bars",
-            "source": "Binarium direct API"
+            "source": "BinoDex live WebSocket"
         })
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
